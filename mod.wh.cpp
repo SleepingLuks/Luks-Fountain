@@ -437,8 +437,8 @@ void RenderAudioHistory() {
         for (size_t i = 1; i < points; ++i) {
             const size_t s0 = (i - 1) * kAudioHistorySize / points;
             const size_t s1 = i * kAudioHistorySize / points;
-            const float a = history[(write + s0) % kAudioHistorySize];
-            const float b = history[(write + s1) % kAudioHistorySize];
+            const float a = fftSamples[s0];
+            const float b = fftSamples[s1];
             const float x0 = size.width * 0.14f + (i - 1) * xStep;
             const float x1 = size.width * 0.14f + i * xStep;
             g_d2dContext->DrawLine(D2D1::Point2F(x0, waveCenter - a * amplitude),
