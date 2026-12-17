@@ -245,6 +245,12 @@ RECT GetDragBounds(HWND hwnd) {
     return bounds;
 }
 
+void UpdateDragRegion(HWND hwnd) {
+    const RECT bounds = GetDragBounds(hwnd);
+    HRGN region = CreateRectRgn(bounds.left, bounds.top, bounds.right, bounds.bottom);
+    if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
+}
+
 void ShutdownRenderer() {
     if (g_window) KillTimer(g_window, kRenderTimer);
     ReleaseTargetBitmap();
@@ -797,6 +803,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case kAttach:
         g_attached = Attach(h);
+        if (g_attached) UpdateDragRegion(h);
         if (g_attached && !g_rendererReady) InitializeRenderer(h);
         return 0;
     case WM_DISPLAYCHANGE:
@@ -807,6 +814,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_rendererReady) ResizeRenderer();
         return 0;
     case kApplySettings:
+        UpdateDragRegion(h);
         if (g_rendererReady) {
             KillTimer(h, kRenderTimer);
             SetTimer(h, kRenderTimer, 1000 / g_fps.load(), nullptr);
@@ -847,8 +855,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_dragging) {
             RECT rc{};
             GetClientRect(h, &rc);
-            const int availableX = (std::max)(1L, rc.right - static_cast<LONG>(rc.right * 0.70f *
-                (g_scale.load() / 100.0f)));
+            const float scale = g_scale.load() / 100.0f;
+            const int visualWidth = static_cast<int>((std::min)(rc.right * 0.70f * scale, rc.right * 0.90f));
+            const int availableX = (std::max)(1L, rc.right - visualWidth);
             const int x = (std::max)(0, (std::min)(100,
                 g_dragStartX + (GET_X_LPARAM(l) - g_dragStart.x) * 100 / availableX));
             const int y = (std::max)(10, (std::min)(98,
@@ -869,6 +878,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 (g_scale.load() / 100.0f)));
             if (screenX <= 48) g_positionX.store(0);
             else if (screenX >= rc.right - 48) g_positionX.store(100);
+            UpdateDragRegion(h);
             Wh_SetIntValue(L"PositionX", g_positionX.load());
             Wh_SetIntValue(L"PositionY", g_positionY.load());
             Wh_Log(L"Luks Fountain: position saved (%d%%, %d%%)%s",
@@ -911,7 +921,7 @@ DWORD WINAPI HostThread(void*) {
         return 1;
     }
     g_window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-        WS_EX_TRANSPARENT | WS_EX_LAYERED, kClass, L"Luks Fountain", WS_POPUP,
+        WS_EX_LAYERED, kClass, L"Luks Fountain", WS_POPUP,
         0, 0, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
     if (!g_window) {
         SetEvent(g_ready);
@@ -926,6 +936,7 @@ DWORD WINAPI HostThread(void*) {
         if (!g_attached) Sleep(250);
     }
     if (g_attached) {
+        UpdateDragRegion(g_window);
         InitializeRenderer(g_window);
         StartAudioCapture();
         SetTimer(g_window, kRecoveryTimer, 3000, nullptr);
