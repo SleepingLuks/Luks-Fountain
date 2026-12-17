@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 — 2026-12-17
+
+- Added selectable Bars, Wave, Circular and Fountain render modes.
+- Wave draws the captured time-domain waveform; the other modes use the live FFT spectrum.
+- Added Windhawk settings for sensitivity, visual height, visible band count, FPS, opacity and color palette.
+- Added live settings reload through Wh_ModSettingsChanged.
+- Kept settings metadata compatible with Windhawk 1.7.3 (only $name, $description and $options).
+- Compile/runtime validation in Windhawk 1.7.3 on the target PC is pending.
+
 ## 0.5.0 — 2026-12-17
 
 - Added a 2048-point in-place radix-2 Cooley-Tukey FFT.

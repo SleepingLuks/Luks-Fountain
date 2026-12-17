@@ -2,16 +2,50 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.5.0
+// @version         0.6.0
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.5.0: DirectComposition renderer + WASAPI loopback + 2048-point FFT spectrum.
+SNAPSHOT 0.6.0: Four selectable render modes and Windhawk 1.7.3-compatible settings.
 */
 // ==/WindhawkModReadme==
+
+// ==WindhawkModSettings==
+/*
+- Mode: bars
+  $name: Visual mode
+  $description: Select the visualizer style.
+  $options:
+    - bars: Spectrum bars
+    - wave: Waveform
+    - circular: Circular spectrum
+    - fountain: Fountain
+- Sensitivity: 100
+  $name: Sensitivity
+  $description: Overall response strength (25-250).
+- Height: 60
+  $name: Height
+  $description: Maximum visualizer height as a percentage of the desktop (20-100).
+- BandCount: 56
+  $name: Band count
+  $description: Number of visible frequency bands (16-56).
+- FPS: 30
+  $name: Frame rate
+  $description: Render frame rate (15-60).
+- Opacity: 82
+  $name: Opacity
+  $description: Visualizer opacity (20-100).
+- Palette: red
+  $name: Color palette
+  $options:
+    - red: Red
+    - cyan: Cyan
+    - spectrum: Spectrum
+*/
+// ==/WindhawkModSettings==
 
 #include <windows.h>
 #include <d2d1_1.h>
@@ -44,11 +78,16 @@ SNAPSHOT 0.5.0: DirectComposition renderer + WASAPI loopback + 2048-point FFT sp
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr wchar_t kClass[] = L"LuksFountainHost050";
+constexpr wchar_t kClass[] = L"LuksFountainHost060";
 constexpr UINT kSpawnWorker = 0x052C, kAttach = WM_APP + 41;
 constexpr UINT_PTR kRenderTimer = 1;
+constexpr UINT kApplySettings = WM_APP + 42;
 constexpr size_t kAudioHistorySize = 2048;
 constexpr size_t kVisualBars = 56;
+
+enum class VisualMode { Bars, Wave, Circular, Fountain };
+std::atomic<int> g_mode{0}, g_sensitivity{100}, g_height{60}, g_bandCount{56};
+std::atomic<int> g_fps{30}, g_opacity{82}, g_palette{0};
 
 struct Layer { HWND progman{}, worker{}, defView{}; bool raised{}; };
 struct EnumData { HWND worker{}, defView{}; };
@@ -160,6 +199,7 @@ bool CreateTargetBitmap() {
 
 void StartAudioCapture();
 void StopAudioCapture();
+void LoadSettings();
 
 void ShutdownRenderer() {
     if (g_window) KillTimer(g_window, kRenderTimer);
@@ -243,7 +283,7 @@ bool InitializeRenderer(HWND hwnd) {
     }
 
     g_rendererReady = true;
-    SetTimer(hwnd, kRenderTimer, 33, nullptr);
+    SetTimer(hwnd, kRenderTimer, 1000 / g_fps.load(), nullptr);
     return true;
 
 fail:
@@ -316,6 +356,30 @@ void CalculateSpectrum(const std::array<float, kAudioHistorySize>& samples,
     }
 }
 
+D2D1_COLOR_F GetBandColor(size_t index, size_t count, float alpha) {
+    const int palette = g_palette.load();
+    const float t = count > 1 ? static_cast<float>(index) / (count - 1) : 0.0f;
+    if (palette == 1) {
+        return D2D1::ColorF(0.08f, 0.72f + 0.22f * t, 0.95f, alpha);
+    }
+    if (palette == 2) {
+        const float hue = t * 5.0f;
+        const int sector = static_cast<int>(hue);
+        const float f = hue - sector;
+        const float q = 1.0f - f;
+        switch (sector % 6) {
+        case 0: return D2D1::ColorF(1.0f, f, 0.12f, alpha);
+        case 1: return D2D1::ColorF(q, 1.0f, 0.12f, alpha);
+        case 2: return D2D1::ColorF(0.12f, 1.0f, f, alpha);
+        case 3: return D2D1::ColorF(0.12f, q, 1.0f, alpha);
+        case 4: return D2D1::ColorF(f, 0.12f, 1.0f, alpha);
+        default:return D2D1::ColorF(1.0f, 0.12f, q, alpha);
+        }
+    }
+    return D2D1::ColorF(0.72f + 0.28f * t, 0.055f + 0.08f * t,
+        0.075f + 0.06f * t, alpha);
+}
+
 void RenderAudioHistory() {
     if (!g_rendererReady || !g_d2dContext || !g_swapChain) return;
     const D2D1_SIZE_F size = g_d2dContext->GetSize();
@@ -333,7 +397,6 @@ void RenderAudioHistory() {
     sampleRate = g_audioSampleRate;
     ReleaseSRWLockShared(&g_audioLock);
 
-    // Keep the newest samples at the end of the FFT window; zero-pad startup.
     const size_t valid = (std::min)(samplesWritten, kAudioHistorySize);
     const size_t destination = kAudioHistorySize - valid;
     for (size_t i = 0; i < valid; ++i) {
@@ -343,27 +406,91 @@ void RenderAudioHistory() {
     }
     CalculateSpectrum(fftSamples, sampleRate, levels);
 
-    // Renderer-thread-only attack/release smoothing avoids flicker without inventing input.
     static std::array<float, kVisualBars> smoothed{};
+    const int sensitivity = (std::max)(25, (std::min)(250, g_sensitivity.load()));
     for (size_t i = 0; i < kVisualBars; ++i) {
-        const float rate = levels[i] > smoothed[i] ? 0.62f : 0.20f;
-        smoothed[i] += (levels[i] - smoothed[i]) * rate;
+        const float adjusted = std::pow(levels[i], 100.0f / sensitivity);
+        const float rate = adjusted > smoothed[i] ? 0.62f : 0.20f;
+        smoothed[i] += (adjusted - smoothed[i]) * rate;
     }
 
+    const size_t bands = static_cast<size_t>((std::max)(16,
+        (std::min)(static_cast<int>(kVisualBars), g_bandCount.load())));
+    const float alpha = (std::max)(0.20f, (std::min)(1.0f, g_opacity.load() / 100.0f));
+    const float visualHeight = size.height * 0.72f *
+        ((std::max)(20, (std::min)(100, g_height.load())) / 100.0f);
+    const float centerX = size.width * 0.5f;
+    const float baseline = size.height * 0.90f;
+    const int mode = g_mode.load();
+
     g_d2dContext->BeginDraw();
+    g_d2dContext->SetTransform(D2D1::Matrix3x2F::Identity());
     g_d2dContext->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-    const float step = (size.width * 0.56f) / static_cast<float>(kVisualBars);
-    const float barWidth = step * 0.58f;
-    const float baseline = size.height * 0.88f;
-    for (size_t i = 0; i < kVisualBars; ++i) {
-        const float barHeight = size.height * 0.42f * smoothed[i];
-        const float x = size.width * 0.22f + static_cast<float>(i) * step;
-        if (barHeight > 0.75f) {
-            g_d2dContext->FillRectangle(
-                D2D1::RectF(x, baseline - barHeight, x + barWidth, baseline),
+
+    if (mode == static_cast<int>(VisualMode::Wave)) {
+        // Draw the captured time-domain signal, not an artificial oscillator.
+        const size_t points = 512;
+        const float xStep = size.width * 0.72f / static_cast<float>(points - 1);
+        const float waveCenter = size.height * 0.50f;
+        const float amplitude = visualHeight * 0.46f;
+        g_barBrush->SetColor(GetBandColor(0, 1, alpha));
+        for (size_t i = 1; i < points; ++i) {
+            const size_t s0 = (i - 1) * kAudioHistorySize / points;
+            const size_t s1 = i * kAudioHistorySize / points;
+            const float a = history[(write + s0) % kAudioHistorySize];
+            const float b = history[(write + s1) % kAudioHistorySize];
+            const float x0 = size.width * 0.14f + (i - 1) * xStep;
+            const float x1 = size.width * 0.14f + i * xStep;
+            g_d2dContext->DrawLine(D2D1::Point2F(x0, waveCenter - a * amplitude),
+                D2D1::Point2F(x1, waveCenter - b * amplitude), g_barBrush.Get(), 2.0f);
+        }
+    } else if (mode == static_cast<int>(VisualMode::Circular)) {
+        const float radius = (std::min)(size.width, size.height) * 0.18f;
+        const float barWidth = (std::min)(7.0f, (std::max)(2.0f, radius * 0.035f));
+        for (size_t i = 0; i < bands; ++i) {
+            const size_t index = i * kVisualBars / bands;
+            const float angle = 360.0f * static_cast<float>(i) / bands;
+            const float length = visualHeight * 0.43f * smoothed[index];
+            g_barBrush->SetColor(GetBandColor(i, bands, alpha));
+            g_d2dContext->SetTransform(D2D1::Matrix3x2F::Rotation(angle,
+                D2D1::Point2F(centerX, size.height * 0.50f)));
+            g_d2dContext->FillRectangle(D2D1::RectF(centerX - barWidth * 0.5f,
+                size.height * 0.50f - radius - length,
+                centerX + barWidth * 0.5f, size.height * 0.50f - radius),
                 g_barBrush.Get());
         }
+        g_d2dContext->SetTransform(D2D1::Matrix3x2F::Identity());
+    } else {
+        const float step = size.width * 0.70f / static_cast<float>(bands);
+        const float barWidth = step * (mode == static_cast<int>(VisualMode::Fountain) ? 0.72f : 0.58f);
+        const float left = size.width * 0.15f;
+        for (size_t i = 0; i < bands; ++i) {
+            const size_t index = i * kVisualBars / bands;
+            const float level = smoothed[index];
+            const float barHeight = visualHeight * 0.58f * level;
+            const float x = left + static_cast<float>(i) * step;
+            g_barBrush->SetColor(GetBandColor(i, bands, alpha));
+            if (barHeight > 0.75f) {
+                g_d2dContext->FillRectangle(D2D1::RectF(x, baseline - barHeight,
+                    x + barWidth, baseline), g_barBrush.Get());
+                if (mode == static_cast<int>(VisualMode::Fountain)) {
+                    const float particleY = baseline - barHeight - 4.0f;
+                    const float radius = 1.2f + 2.2f * level;
+                    g_d2dContext->FillEllipse(D2D1::Ellipse(
+                        D2D1::Point2F(x + barWidth * 0.5f, particleY),
+                        radius, radius), g_barBrush.Get());
+                    if (level > 0.62f) {
+                        g_d2dContext->FillEllipse(D2D1::Ellipse(
+                            D2D1::Point2F(x + barWidth * 0.5f - 3.0f,
+                                particleY - 8.0f * level), radius * 0.55f,
+                            radius * 0.55f), g_barBrush.Get());
+                    }
+                }
+            }
+        }
     }
+
+    g_d2dContext->SetTransform(D2D1::Matrix3x2F::Identity());
     HRESULT hr = g_d2dContext->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
         ReleaseTargetBitmap();
@@ -558,6 +685,33 @@ DWORD WINAPI AudioCaptureThread(void*) {
     return 0;
 }
 
+void LoadSettings() {
+    PCWSTR mode = Wh_GetStringSetting(L"Mode");
+    int selectedMode = 0;
+    if (mode && _wcsicmp(mode, L"wave") == 0) selectedMode = 1;
+    else if (mode && _wcsicmp(mode, L"circular") == 0) selectedMode = 2;
+    else if (mode && _wcsicmp(mode, L"fountain") == 0) selectedMode = 3;
+    Wh_FreeStringSetting(mode);
+
+    PCWSTR palette = Wh_GetStringSetting(L"Palette");
+    int selectedPalette = 0;
+    if (palette && _wcsicmp(palette, L"cyan") == 0) selectedPalette = 1;
+    else if (palette && _wcsicmp(palette, L"spectrum") == 0) selectedPalette = 2;
+    Wh_FreeStringSetting(palette);
+
+    g_mode.store(selectedMode);
+    g_sensitivity.store((std::max)(25, (std::min)(250, Wh_GetIntSetting(L"Sensitivity"))));
+    g_height.store((std::max)(20, (std::min)(100, Wh_GetIntSetting(L"Height"))));
+    int bands = Wh_GetIntSetting(L"BandCount");
+    g_bandCount.store((std::max)(16, (std::min)(56, bands ? bands : 56)));
+    int fps = Wh_GetIntSetting(L"FPS");
+    g_fps.store((std::max)(15, (std::min)(60, fps ? fps : 30)));
+    int opacity = Wh_GetIntSetting(L"Opacity");
+    g_opacity.store((std::max)(20, (std::min)(100, opacity ? opacity : 82)));
+    g_palette.store(selectedPalette);
+    if (g_window && IsWindow(g_window)) PostMessageW(g_window, kApplySettings, 0, 0);
+}
+
 void StartAudioCapture() {
     if (g_audioThread) return;
     g_audioStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -603,6 +757,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_SIZE:
         if (g_rendererReady) ResizeRenderer();
+        return 0;
+    case kApplySettings:
+        if (g_rendererReady) {
+            KillTimer(h, kRenderTimer);
+            SetTimer(h, kRenderTimer, 1000 / g_fps.load(), nullptr);
+        }
         return 0;
     case WM_TIMER:
         if (w == kRenderTimer) RenderAudioHistory();
@@ -680,6 +840,7 @@ DWORD WINAPI HostThread(void*) {
 }
 
 BOOL Wh_ModInit() {
+    LoadSettings();
     g_attached = false;
     g_rendererReady = false;
     g_threadId = 0;
@@ -703,10 +864,14 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.5.0 initialized; renderer=%s, audio=%s",
+    Wh_Log(L"Luks Fountain 0.6.0 initialized; renderer=%s, audio=%s",
         g_rendererReady ? L"ready" : L"unavailable",
         g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
+}
+
+void Wh_ModSettingsChanged() {
+    LoadSettings();
 }
 
 void Wh_ModUninit() {
@@ -719,5 +884,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.5.0 unloaded");
+    Wh_Log(L"Luks Fountain 0.6.0 unloaded");
 }

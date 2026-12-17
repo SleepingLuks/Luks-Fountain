@@ -1,4 +1,4 @@
-# Audio capture and renderer architecture — snapshot 0.5.0
+# Audio capture and renderer architecture — snapshot 0.6.0
 
 ## Implemented in source
 
@@ -12,6 +12,9 @@
 - 2048-point radix-2 Cooley-Tukey FFT with a Hann window.
 - 56 logarithmically spaced frequency bands from 35 Hz to 16 kHz, limited by the endpoint Nyquist frequency.
 - Magnitude normalization, a -60 dB display floor, and attack/release smoothing.
+- Four rendering styles: spectrum bars, captured waveform, radial spectrum, and fountain-style spectrum with audio-level particles.
+- Windhawk 1.7.3-compatible settings for mode, sensitivity, height, visible band count, FPS, opacity and palette.
+- Settings reload through `Wh_ModSettingsChanged` without restarting audio capture.
 - Explicit silent-packet handling and orderly capture shutdown.
 
 ## What the bars mean
@@ -34,4 +37,6 @@ Only the system mix from the default playback endpoint is captured. Selecting a 
 - One swap chain spans the virtual desktop; mixed-DPI and multi-monitor layouts need testing.
 - The 2048-sample window limits low-frequency resolution and introduces the usual FFT time/frequency trade-off.
 - Band aggregation currently uses the peak FFT-bin magnitude, not perceptual loudness weighting.
-- App-specific capture, settings UI, and the other visual modes remain future work.
+- The Wave mode uses the rolling time-domain history; the other three modes use FFT band levels.
+- The Fountain particles are visual accents placed at current band peaks; they are not a physical particle simulation.
+- App-specific capture, endpoint selection, custom positioning and advanced performance controls remain future work.
