@@ -2,7 +2,7 @@
 
 ## 0.3.0 — 2026-12-17
 
-- Added D3D11 device creation with hardware-first and WARP fallback.
+- Added hardware D3D11 device creation. WARP is deliberately not used because composition swap chains do not support software drivers.
 - Added DirectComposition target, visual, and flip-sequential composition swap chain.
 - Added Direct2D rendering into the composition surface.
 - Added transparent rendering and a static red bar test pattern (not audio-reactive).

@@ -6,7 +6,7 @@
 - Probe for the classic WorkerW desktop layer and Windows 11 raised-desktop topology.
 - Attach the host below the desktop icon view and cover the virtual-screen bounds.
 - Non-activating host styles and requested click-through behavior.
-- Direct3D 11 device with hardware-first and WARP fallback.
+- Direct3D 11 hardware device (no WARP fallback; composition swap chains do not support software drivers).
 - DirectComposition target and flip-sequential composition swap chain.
 - Direct2D device context drawing into the swap-chain surface.
 - Transparent clear plus a restrained red static bar test pattern.
@@ -30,4 +30,4 @@ DirectComposition supports composition targets on either top-level or child HWND
 - The exact z-order and click-through behavior must be verified on the target Windows build.
 - One swap chain spans the virtual desktop; mixed-DPI and multi-monitor layouts need testing.
 - The static pattern is intentionally temporary and should be replaced by the audio pipeline after renderer validation.
-- If DirectComposition initialization fails, the host remains loaded but logs the HRESULT and does not display the test pattern.
+- If DirectComposition or hardware D3D11 initialization fails, the host remains loaded but logs the HRESULT and does not display the test pattern.

@@ -32,7 +32,7 @@ A Windows desktop audio visualizer designed to render behind desktop icons, stay
 
 Windhawk 1.7.3 uses classic C++ mods loaded into the processes selected by mod metadata. Luks Fountain targets Explorer and does not assume the newer dedicated Tool Mod workflow.
 
-The host detects classic WorkerW and Windows 11 raised-desktop layouts. Snapshot 0.3.0 adds a DirectComposition composition swap chain and a Direct2D renderer attached to the host child window. The first red bars are a static test pattern only; they are not audio-reactive.
+The host detects classic WorkerW and Windows 11 raised-desktop layouts. Snapshot 0.3.0 adds a DirectComposition composition swap chain and a Direct2D renderer attached to the host child window. The first red bars are a static test pattern only; they are not audio-reactive. The D3D11 renderer currently requires a hardware device; it does not use WARP because composition swap chains do not support software drivers.
 
 ## Engineering rules
 
