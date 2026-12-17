@@ -2,6 +2,8 @@
 
 ## 0.7.0 — 2026-12-17
 
+- Added global Ctrl+Alt+F10 hotkey to instantly hide/show the visualizer without stopping audio capture.
+
 - Added direct drag positioning by grabbing the visible visualizer area; desktop icons and other uncovered desktop areas remain click-through.
 - Added automatic snapping to the left or right desktop edge when released within 48 pixels.
 - Persisted horizontal and vertical placement through Windhawk local storage.
