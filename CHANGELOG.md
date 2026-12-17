@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+- Explicitly cast Win32 mouse-coordinate values to `int` before `std::min`/`std::max` calculations.
+- Convert client dimensions once and reuse them for drag math.
+
+
 ## 0.7.1
 - Fixed Direct2D device creation by using an explicit ID2D1Factory1.
 - Fixed drag-coordinate std::min/std::max type mismatches.
