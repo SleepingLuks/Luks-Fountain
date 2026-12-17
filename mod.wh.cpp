@@ -407,6 +407,10 @@ DWORD WINAPI AudioCaptureThread(void*) {
     if (mix) CoTaskMemFree(mix);
     if (FAILED(hr)) {
         Wh_Log(L"Luks Fountain: WASAPI loopback initialization failed (0x%08X)", static_cast<unsigned>(hr));
+        capture.Reset();
+        client.Reset();
+        endpoint.Reset();
+        enumerator.Reset();
         if (sampleEvent) CloseHandle(sampleEvent);
         if (SUCCEEDED(co)) CoUninitialize();
         return 1;
@@ -460,6 +464,10 @@ DWORD WINAPI AudioCaptureThread(void*) {
     }
     client->Stop();
     g_audioActive.store(false);
+    capture.Reset();
+    client.Reset();
+    endpoint.Reset();
+    enumerator.Reset();
     CloseHandle(sampleEvent);
     if (SUCCEEDED(co)) CoUninitialize();
     Wh_Log(L"Luks Fountain: WASAPI capture stopped");
