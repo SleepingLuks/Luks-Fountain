@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.8
+- Remove MSVC-specific `#pragma comment(lib, ...)` directives that Clang reports as unknown pragmas.
+- Keep the Windhawk `@compilerOptions` linker flags as the single source of linker-library configuration.
+- Update the embedded snapshot label to 0.7.8.
+- Source committed; Windhawk compile/runtime validation pending.
+
+
 ## 0.7.7
 - Declare `@architecture amd64` because the mod targets 64-bit Windows Explorer only.
 - Avoid an unnecessary 32-bit build/link pass, which produced x86 stdcall symbols (`_CoInitializeEx@8`, `_D3D11CreateDevice@40`) despite the editor's x64 target flags.

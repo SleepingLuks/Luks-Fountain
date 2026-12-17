@@ -2,7 +2,7 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.7
+// @version         0.7.8
 // @author          SleepingLuks
 // @include         explorer.exe
 // @architecture   amd64
@@ -11,7 +11,7 @@
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.7.6: Explicitly link Windows graphics, COM, GDI, and audio-format libraries.
+SNAPSHOT 0.7.8: Remove unsupported MSVC linker pragmas; retain Windhawk linker options.
 */
 // ==/WindhawkModReadme==
 
@@ -77,12 +77,6 @@ SNAPSHOT 0.7.6: Explicitly link Windows graphics, COM, GDI, and audio-format lib
 #define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
 #endif
 
-#pragma comment(lib, "d2d1.lib")
-#pragma comment(lib, "d3d11.lib")
-#pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "dcomp.lib")
-#pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "uuid.lib")
 
 using Microsoft::WRL::ComPtr;
 
