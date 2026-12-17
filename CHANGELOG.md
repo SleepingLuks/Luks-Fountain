@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5
+- Replace `std::array`, `std::complex`, and `std::min/max` with local equivalents and fixed buffers.
+- Remove the libc++ headers implicated in Windhawk's recursive preamble failure.
+
+
 ## 0.7.4
 - Define `NOMINMAX` before Windows SDK headers and include C++ standard headers first.
 - Avoid Windows `min`/`max` macro collisions and stabilize libc++ header parsing in Windhawk's Clang toolchain.

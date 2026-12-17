@@ -2,14 +2,14 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.4
+// @version         0.7.5
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.7.4: Standard-library include order and NOMINMAX compatibility fix.
+SNAPSHOT 0.7.5: Remove libc++ array/algorithm/complex header dependency.
 */
 // ==/WindhawkModReadme==
 
@@ -50,20 +50,15 @@ SNAPSHOT 0.7.4: Standard-library include order and NOMINMAX compatibility fix.
 */
 // ==/WindhawkModSettings==
 
-// Keep Windows min/max macros out of the C++ standard library.
+// Keep Windows min/max macros out of the Windows SDK.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 
-// Include the C++ standard library before Windows SDK headers to avoid
-// Windows macro/header-order collisions in Windhawk's Clang toolchain.
 #include <cmath>
-#include <array>
 #include <atomic>
-#include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <complex>
 
 #include <windows.h>
 #include <windowsx.h>
@@ -97,6 +92,19 @@ constexpr int kToggleHotkey = 0xF10; // Ctrl+Alt+F10
 constexpr UINT kApplySettings = WM_APP + 42;
 constexpr size_t kAudioHistorySize = 2048;
 constexpr size_t kVisualBars = 56;
+template <typename T> inline T Min(T a, T b) { return a < b ? a : b; }
+template <typename T> inline T Max(T a, T b) { return a > b ? a : b; }
+struct ComplexValue {
+    float real, imag;
+    ComplexValue(float r = 0.0f, float i = 0.0f) : real(r), imag(i) {}
+    ComplexValue operator+(const ComplexValue& o) const { return {real + o.real, imag + o.imag}; }
+    ComplexValue operator-(const ComplexValue& o) const { return {real - o.real, imag - o.imag}; }
+    ComplexValue operator*(const ComplexValue& o) const { return {real * o.real - imag * o.imag, real * o.imag + imag * o.real}; }
+    ComplexValue& operator*=(const ComplexValue& o) {
+        const float r = real * o.real - imag * o.imag;
+        imag = real * o.imag + imag * o.real; real = r; return *this;
+    }
+};
 
 enum class VisualMode { Bars, Wave, Circular, Fountain };
 std::atomic<int> g_mode{0}, g_sensitivity{100}, g_height{60}, g_bandCount{56};
@@ -117,7 +125,7 @@ bool g_visualizerVisible{true};
 bool g_hotkeyRegistered{};
 HANDLE g_audioThread{}, g_audioStop{};
 std::atomic<bool> g_audioActive{false};
-std::array<float, kAudioHistorySize> g_audioHistory{};
+float g_audioHistory[kAudioHistorySize]{};
 size_t g_audioWrite{};
 size_t g_audioSamplesWritten{};
 UINT g_audioSampleRate{48000};
@@ -222,14 +230,14 @@ void LoadSettings();
 
 void GetVisualizerLayout(float width, float height, float& left, float& visualWidth,
     float& visualHeight, float& baseline, float& centerY) {
-    const float scale = (std::max)(25, (std::min)(150, g_scale.load())) / 100.0f;
-    visualWidth = (std::min)(width * 0.70f * scale, width * 0.90f);
+    const float scale = Max(25, Min(150, g_scale.load())) / 100.0f;
+    visualWidth = Min(width * 0.70f * scale, width * 0.90f);
     visualHeight = height * 0.72f *
-        ((std::max)(20, (std::min)(100, g_height.load())) / 100.0f) * scale;
-    visualHeight = (std::min)(visualHeight, height * 0.85f);
-    const float availableX = (std::max)(0.0f, width - visualWidth);
-    left = availableX * ((std::max)(0, (std::min)(100, g_positionX.load())) / 100.0f);
-    baseline = height * ((std::max)(10, (std::min)(98, g_positionY.load())) / 100.0f);
+        (Max(20, Min(100, g_height.load())) / 100.0f) * scale;
+    visualHeight = Min(visualHeight, height * 0.85f);
+    const float availableX = Max(0.0f, width - visualWidth);
+    left = availableX * (Max(0, Min(100, g_positionX.load())) / 100.0f);
+    baseline = height * (Max(10, Min(98, g_positionY.load())) / 100.0f);
     centerY = baseline - visualHeight * 0.90f;
 }
 
@@ -245,14 +253,14 @@ RECT GetDragBounds(HWND hwnd) {
         top = centerY - visualHeight * 0.52f - 14.0f;
         bottom = centerY + visualHeight * 0.52f + 14.0f;
     } else if (g_mode.load() == static_cast<int>(VisualMode::Circular)) {
-        const float radius = (std::min)(visualWidth, static_cast<float>(rc.bottom)) * 0.18f;
+        const float radius = Min(visualWidth, static_cast<float>(rc.bottom)) * 0.18f;
         top = centerY - radius - visualHeight * 0.45f - 14.0f;
         bottom = centerY + radius + visualHeight * 0.45f + 14.0f;
     }
-    RECT bounds{ static_cast<LONG>((std::max)(0.0f, left - 14.0f)),
-        static_cast<LONG>((std::max)(0.0f, top)),
-        static_cast<LONG>((std::min)(static_cast<float>(rc.right), left + visualWidth + 14.0f)),
-        static_cast<LONG>((std::min)(static_cast<float>(rc.bottom), bottom)) };
+    RECT bounds{ static_cast<LONG>(Max(0.0f, left - 14.0f)),
+        static_cast<LONG>(Max(0.0f, top)),
+        static_cast<LONG>(Min(static_cast<float>(rc.right), left + visualWidth + 14.0f)),
+        static_cast<LONG>(Min(static_cast<float>(rc.bottom), bottom)) };
     return bounds;
 }
 
@@ -359,17 +367,16 @@ fail:
     return false;
 }
 
-void CalculateSpectrum(const std::array<float, kAudioHistorySize>& samples,
-    UINT sampleRate, std::array<float, kVisualBars>& levels) {
+void CalculateSpectrum(const float* samples, UINT sampleRate, float* levels) {
     constexpr size_t n = kAudioHistorySize;
     constexpr float pi = 3.14159265358979323846f;
-    std::array<std::complex<float>, n> fft{};
+    ComplexValue fft[n]{};
     float windowSum = 0.0f;
 
     for (size_t i = 0; i < n; ++i) {
         const float window = 0.5f - 0.5f * std::cos(
             2.0f * pi * static_cast<float>(i) / static_cast<float>(n - 1));
-        fft[i] = std::complex<float>(samples[i] * window, 0.0f);
+        fft[i] = ComplexValue(samples[i] * window, 0.0f);
         windowSum += window;
     }
 
@@ -378,13 +385,13 @@ void CalculateSpectrum(const std::array<float, kAudioHistorySize>& samples,
         size_t bit = n >> 1;
         for (; j & bit; bit >>= 1) j ^= bit;
         j ^= bit;
-        if (i < j) (std::swap)(fft[i], fft[j]);
+        if (i < j) { const ComplexValue temp = fft[i]; fft[i] = fft[j]; fft[j] = temp; }
     }
     for (size_t length = 2; length <= n; length <<= 1) {
         const float angle = -2.0f * pi / static_cast<float>(length);
-        const std::complex<float> root(std::cos(angle), std::sin(angle));
+        const ComplexValue root(std::cos(angle), std::sin(angle));
         for (size_t base = 0; base < n; base += length) {
-            std::complex<float> factor(1.0f, 0.0f);
+            ComplexValue factor(1.0f, 0.0f);
             for (size_t j = 0; j < length / 2; ++j) {
                 const auto even = fft[base + j];
                 const auto odd = fft[base + j + length / 2] * factor;
@@ -397,8 +404,8 @@ void CalculateSpectrum(const std::array<float, kAudioHistorySize>& samples,
 
     const float nyquist = static_cast<float>(sampleRate) * 0.5f;
     const float minFrequency = 35.0f;
-    const float maxFrequency = (std::min)(16000.0f, nyquist);
-    levels.fill(0.0f);
+    const float maxFrequency = Min(16000.0f, nyquist);
+    for (size_t i = 0; i < kVisualBars; ++i) levels[i] = 0.0f;
     if (maxFrequency <= minFrequency || windowSum <= 0.0f) return;
 
     constexpr float floorDb = -60.0f;
@@ -409,15 +416,15 @@ void CalculateSpectrum(const std::array<float, kAudioHistorySize>& samples,
         const float highHz = minFrequency * std::pow(maxFrequency / minFrequency, t1);
         size_t firstBin = static_cast<size_t>(std::floor(lowHz * n / sampleRate));
         size_t lastBin = static_cast<size_t>(std::ceil(highHz * n / sampleRate));
-        firstBin = (std::max)(static_cast<size_t>(1), (std::min)(firstBin, n / 2));
-        lastBin = (std::max)(firstBin + 1, (std::min)(lastBin, n / 2 + 1));
+        firstBin = Max(static_cast<size_t>(1), Min(firstBin, n / 2));
+        lastBin = Max(firstBin + 1, Min(lastBin, n / 2 + 1));
         float peak = 0.0f;
         for (size_t bin = firstBin; bin < lastBin; ++bin) {
-            const float magnitude = 2.0f * std::abs(fft[bin]) / windowSum;
-            peak = (std::max)(peak, magnitude);
+            const float magnitude = 2.0f * std::sqrt(fft[bin].real * fft[bin].real + fft[bin].imag * fft[bin].imag) / windowSum;
+            peak = Max(peak, magnitude);
         }
-        const float db = 20.0f * std::log10((std::max)(peak, 1.0e-6f));
-        levels[band] = (std::max)(0.0f, (std::min)(1.0f,
+        const float db = 20.0f * std::log10(Max(peak, 1.0e-6f));
+        levels[band] = Max(0.0f, Min(1.0f,
             (db - floorDb) / -floorDb));
     }
 }
@@ -451,19 +458,19 @@ void RenderAudioHistory() {
     const D2D1_SIZE_F size = g_d2dContext->GetSize();
     if (size.width < 2.0f || size.height < 2.0f) return;
 
-    std::array<float, kAudioHistorySize> history{};
-    std::array<float, kAudioHistorySize> fftSamples{};
-    std::array<float, kVisualBars> levels{};
+    float history[kAudioHistorySize]{};
+    float fftSamples[kAudioHistorySize]{};
+    float levels[kVisualBars]{};
     size_t write{}, samplesWritten{};
     UINT sampleRate{};
     AcquireSRWLockShared(&g_audioLock);
-    history = g_audioHistory;
+    std::memcpy(history, g_audioHistory, sizeof(history));
     write = g_audioWrite;
     samplesWritten = g_audioSamplesWritten;
     sampleRate = g_audioSampleRate;
     ReleaseSRWLockShared(&g_audioLock);
 
-    const size_t valid = (std::min)(samplesWritten, kAudioHistorySize);
+    const size_t valid = Min(samplesWritten, kAudioHistorySize);
     const size_t destination = kAudioHistorySize - valid;
     for (size_t i = 0; i < valid; ++i) {
         const size_t source = samplesWritten >= kAudioHistorySize
@@ -472,17 +479,17 @@ void RenderAudioHistory() {
     }
     CalculateSpectrum(fftSamples, sampleRate, levels);
 
-    static std::array<float, kVisualBars> smoothed{};
-    const int sensitivity = (std::max)(25, (std::min)(250, g_sensitivity.load()));
+    static float smoothed[kVisualBars]{};
+    const int sensitivity = Max(25, Min(250, g_sensitivity.load()));
     for (size_t i = 0; i < kVisualBars; ++i) {
         const float adjusted = std::pow(levels[i], 100.0f / sensitivity);
         const float rate = adjusted > smoothed[i] ? 0.62f : 0.20f;
         smoothed[i] += (adjusted - smoothed[i]) * rate;
     }
 
-    const size_t bands = static_cast<size_t>((std::max)(16,
-        (std::min)(static_cast<int>(kVisualBars), g_bandCount.load())));
-    const float alpha = (std::max)(0.20f, (std::min)(1.0f, g_opacity.load() / 100.0f));
+    const size_t bands = static_cast<size_t>(Max(16,
+        Min(static_cast<int>(kVisualBars), g_bandCount.load())));
+    const float alpha = Max(0.20f, Min(1.0f, g_opacity.load() / 100.0f));
     float visualLeft{}, visualWidth{}, visualHeight{}, baseline{}, centerY{};
     GetVisualizerLayout(size.width, size.height, visualLeft, visualWidth,
         visualHeight, baseline, centerY);
@@ -511,8 +518,8 @@ void RenderAudioHistory() {
                 D2D1::Point2F(x1, waveCenter - b * amplitude), g_barBrush.Get(), 2.0f);
         }
     } else if (mode == static_cast<int>(VisualMode::Circular)) {
-        const float radius = (std::min)(visualWidth, size.height) * 0.18f;
-        const float barWidth = (std::min)(7.0f, (std::max)(2.0f, radius * 0.035f));
+        const float radius = Min(visualWidth, size.height) * 0.18f;
+        const float barWidth = Min(7.0f, Max(2.0f, radius * 0.035f));
         for (size_t i = 0; i < bands; ++i) {
             const size_t index = i * kVisualBars / bands;
             const float angle = 360.0f * static_cast<float>(i) / bands;
@@ -598,7 +605,7 @@ bool ConvertAudioSample(const BYTE* data, WORD bits, bool isFloat, float& out) {
     if (isFloat && bits == 32) {
         std::memcpy(&out, data, sizeof(float));
         if (!std::isfinite(out)) out = 0.0f;
-        out = (std::max)(-1.0f, (std::min)(1.0f, out));
+        out = Max(-1.0f, Min(1.0f, out));
         return true;
     }
     if (!isFloat && bits == 8) {
@@ -666,7 +673,7 @@ DWORD WINAPI AudioCaptureThread(void*) {
         AcquireSRWLockExclusive(&g_audioLock);
         g_audioSampleRate = mix->nSamplesPerSec ? mix->nSamplesPerSec : 48000;
         g_audioSamplesWritten = 0;
-        g_audioHistory.fill(0.0f);
+        std::memset(g_audioHistory, 0, sizeof(g_audioHistory));
         g_audioWrite = 0;
         ReleaseSRWLockExclusive(&g_audioLock);
         if (!isFloat && !isPcm) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
@@ -766,19 +773,19 @@ void LoadSettings() {
     Wh_FreeStringSetting(palette);
 
     g_mode.store(selectedMode);
-    g_sensitivity.store((std::max)(25, (std::min)(250, Wh_GetIntSetting(L"Sensitivity"))));
-    g_height.store((std::max)(20, (std::min)(100, Wh_GetIntSetting(L"Height"))));
+    g_sensitivity.store(Max(25, Min(250, Wh_GetIntSetting(L"Sensitivity"))));
+    g_height.store(Max(20, Min(100, Wh_GetIntSetting(L"Height"))));
     int bands = Wh_GetIntSetting(L"BandCount");
-    g_bandCount.store((std::max)(16, (std::min)(56, bands ? bands : 56)));
+    g_bandCount.store(Max(16, Min(56, bands ? bands : 56)));
     int fps = Wh_GetIntSetting(L"FPS");
-    g_fps.store((std::max)(15, (std::min)(60, fps ? fps : 30)));
+    g_fps.store(Max(15, Min(60, fps ? fps : 30)));
     int opacity = Wh_GetIntSetting(L"Opacity");
-    g_opacity.store((std::max)(20, (std::min)(100, opacity ? opacity : 82)));
+    g_opacity.store(Max(20, Min(100, opacity ? opacity : 82)));
     g_palette.store(selectedPalette);
     int scale = Wh_GetIntSetting(L"Scale");
-    g_scale.store((std::max)(25, (std::min)(150, scale ? scale : 100)));
-    g_positionX.store((std::max)(0, (std::min)(100, Wh_GetIntValue(L"PositionX", 50))));
-    g_positionY.store((std::max)(10, (std::min)(98, Wh_GetIntValue(L"PositionY", 85))));
+    g_scale.store(Max(25, Min(150, scale ? scale : 100)));
+    g_positionX.store(Max(0, Min(100, Wh_GetIntValue(L"PositionX", 50))));
+    g_positionY.store(Max(10, Min(98, Wh_GetIntValue(L"PositionY", 85))));
     if (g_window && IsWindow(g_window)) PostMessageW(g_window, kApplySettings, 0, 0);
 }
 
@@ -822,7 +829,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_visualizerVisible = !g_visualizerVisible;
             if (g_visualizerVisible) {
                 ShowWindow(h, SW_SHOWNOACTIVATE);
-                SetTimer(h, kRenderTimer, (std::max)(1, 1000 / g_fps.load()), nullptr);
+                SetTimer(h, kRenderTimer, Max(1, 1000 / g_fps.load()), nullptr);
                 RenderAudioHistory();
                 Wh_Log(L"Luks Fountain: shown (Ctrl+Alt+F10)");
             } else {
@@ -889,17 +896,17 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             const float scale = g_scale.load() / 100.0f;
             const int clientWidth = static_cast<int>(rc.right);
             const int clientHeight = static_cast<int>(rc.bottom);
-            const int visualWidth = static_cast<int>((std::min<float>)(
+            const int visualWidth = static_cast<int>(Min<float>(
                 static_cast<float>(clientWidth) * 0.70f * scale,
                 static_cast<float>(clientWidth) * 0.90f));
-            const int availableX = (std::max<int>)(1, clientWidth - visualWidth);
+            const int availableX = Max<int>(1, clientWidth - visualWidth);
             const int proposedX = static_cast<int>(
                 g_dragStartX + (static_cast<int>(GET_X_LPARAM(l)) - static_cast<int>(g_dragStart.x)) * 100 / availableX);
             const int proposedY = static_cast<int>(
                 g_dragStartY + (static_cast<int>(GET_Y_LPARAM(l)) - static_cast<int>(g_dragStart.y)) * 100 /
-                    (std::max<int>)(1, clientHeight));
-            const int x = (std::max<int>)(0, (std::min<int>)(100, proposedX));
-            const int y = (std::max<int>)(10, (std::min<int>)(98, proposedY));
+                    Max<int>(1, clientHeight));
+            const int x = Max<int>(0, Min<int>(100, proposedX));
+            const int y = Max<int>(10, Min<int>(98, proposedY));
             g_positionX.store(x);
             g_positionY.store(y);
         }
@@ -984,7 +991,7 @@ DWORD WINAPI HostThread(void*) {
         UpdateDragRegion(g_window);
         InitializeRenderer(g_window);
         StartAudioCapture();
-        SetTimer(g_window, kRenderTimer, (std::max)(1, 1000 / g_fps.load()), nullptr);
+        SetTimer(g_window, kRenderTimer, Max(1, 1000 / g_fps.load()), nullptr);
         SetTimer(g_window, kRecoveryTimer, 3000, nullptr);
     }
     SetEvent(g_ready);
@@ -1035,7 +1042,7 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.7.4 initialized; renderer=%s, audio=%s",
+    Wh_Log(L"Luks Fountain 0.7.5 initialized; renderer=%s, audio=%s",
         g_rendererReady ? L"ready" : L"unavailable",
         g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
@@ -1055,5 +1062,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.7.4 unloaded");
+    Wh_Log(L"Luks Fountain 0.7.5 unloaded");
 }
