@@ -31,6 +31,7 @@ WASAPI capture and FFT are not implemented in this snapshot.
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "dcomp.lib")
+#pragma comment(lib, "ole32.lib")
 
 using Microsoft::WRL::ComPtr;
 
@@ -167,11 +168,6 @@ bool InitializeRenderer(HWND hwnd) {
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
         &g_d3d, &featureLevel, &g_d3dContext);
-    if (FAILED(hr)) {
-        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-            &g_d3d, &featureLevel, &g_d3dContext);
-    }
     if (FAILED(hr)) goto fail;
 
     hr = g_d3d.As(&g_dxgi);
@@ -215,11 +211,7 @@ bool InitializeRenderer(HWND hwnd) {
     if (FAILED(hr)) goto fail;
 
     {
-        ComPtr<ID2D1Factory1> d2dFactory;
-        hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
-            IID_PPV_ARGS(&d2dFactory));
-        if (FAILED(hr)) goto fail;
-        hr = D2D1CreateDevice(g_dxgi.Get(), &g_d2dDevice);
+        hr = D2D1CreateDevice(g_dxgi.Get(), nullptr, &g_d2dDevice);
         if (FAILED(hr)) goto fail;
         hr = g_d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
             &g_d2dContext);
