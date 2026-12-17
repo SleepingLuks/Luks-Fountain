@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+- Fixed Direct2D device creation by using an explicit ID2D1Factory1.
+- Fixed drag-coordinate std::min/std::max type mismatches.
+- Removed an unused drag variable.
+- Kept the existing drag, edge-snap, recovery, and Ctrl+Alt+F10 behavior.
+
 ## 0.7.0 — 2026-12-17
 
 - Added global Ctrl+Alt+F10 hotkey to instantly hide/show the visualizer without stopping audio capture.

@@ -2,14 +2,14 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.0
+// @version         0.7.1
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.7.0: Drag-to-position, edge snapping, scale control and automatic recovery.
+SNAPSHOT 0.7.1: Compiler fixes for Direct2D device creation and drag-coordinate types.
 */
 // ==/WindhawkModReadme==
 
@@ -82,7 +82,7 @@ SNAPSHOT 0.7.0: Drag-to-position, edge snapping, scale control and automatic rec
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr wchar_t kClass[] = L"LuksFountainHost070";
+constexpr wchar_t kClass[] = L"LuksFountainHost071";
 constexpr UINT kSpawnWorker = 0x052C, kAttach = WM_APP + 41;
 constexpr UINT_PTR kRenderTimer = 1, kRecoveryTimer = 2;
 constexpr int kToggleHotkey = 0xF10; // Ctrl+Alt+F10
@@ -324,7 +324,12 @@ bool InitializeRenderer(HWND hwnd) {
     if (FAILED(hr)) goto fail;
 
     {
-        hr = D2D1CreateDevice(g_dxgi.Get(), nullptr, &g_d2dDevice);
+        ComPtr<ID2D1Factory1> d2dFactory;
+        hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+            __uuidof(ID2D1Factory1), nullptr,
+            reinterpret_cast<void**>(d2dFactory.GetAddressOf()));
+        if (FAILED(hr)) goto fail;
+        hr = d2dFactory->CreateDevice(g_dxgi.Get(), &g_d2dDevice);
         if (FAILED(hr)) goto fail;
         hr = g_d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
             &g_d2dContext);
@@ -875,12 +880,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             GetClientRect(h, &rc);
             const float scale = g_scale.load() / 100.0f;
             const int visualWidth = static_cast<int>((std::min)(rc.right * 0.70f * scale, rc.right * 0.90f));
-            const int availableX = (std::max)(1L, rc.right - visualWidth);
+            const int availableX = (std::max)(1, static_cast<int>(rc.right) - visualWidth);
             const int x = (std::max)(0, (std::min)(100,
                 g_dragStartX + (GET_X_LPARAM(l) - g_dragStart.x) * 100 / availableX));
             const int y = (std::max)(10, (std::min)(98,
                 g_dragStartY + (GET_Y_LPARAM(l) - g_dragStart.y) * 100 /
-                    (std::max)(1L, rc.bottom)));
+                    (std::max)(1, static_cast<int>(rc.bottom))));
             g_positionX.store(x);
             g_positionY.store(y);
         }
@@ -892,8 +897,6 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             RECT rc{};
             GetClientRect(h, &rc);
             const int screenX = GET_X_LPARAM(l);
-            const int availableX = (std::max)(1L, rc.right - static_cast<LONG>(rc.right * 0.70f *
-                (g_scale.load() / 100.0f)));
             if (screenX <= 48) g_positionX.store(0);
             else if (screenX >= rc.right - 48) g_positionX.store(100);
             UpdateDragRegion(h);
@@ -1018,7 +1021,7 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.7.0 initialized; renderer=%s, audio=%s",
+    Wh_Log(L"Luks Fountain 0.7.1 initialized; renderer=%s, audio=%s",
         g_rendererReady ? L"ready" : L"unavailable",
         g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
@@ -1038,5 +1041,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.7.0 unloaded");
+    Wh_Log(L"Luks Fountain 0.7.1 unloaded");
 }
