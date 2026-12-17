@@ -6,13 +6,9 @@ A Windows desktop audio visualizer designed to render behind desktop icons, stay
 
 - Windows 11
 - Windhawk **1.7.3** compatibility for the first integration
-- C++23 / Win32
+- C++ / Win32
 - WASAPI system-audio capture
 - Real FFT-based spectrum analysis
-
-## Compatibility decision
-
-Windhawk 1.7.3 uses the classic model: a C++ mod is compiled to a DLL and loaded into the processes selected by its metadata. The newer dedicated Tool Mod workflow is not part of the 1.7.3 baseline. Luks Fountain therefore starts as a classic Explorer-targeted mod; no undocumented launcher command or newer-only API is assumed.
 
 ## Visual modes
 
@@ -23,26 +19,33 @@ Windhawk 1.7.3 uses the classic model: a C++ mod is compiled to a DLL and loaded
 
 ## Development snapshots
 
-| Snapshot | Scope |
-| --- | --- |
-| 0.1.0 | Project baseline, compatibility contract, architecture and lifecycle scaffold |
-| 0.2.0 | Desktop host-window lifecycle and behind-icons placement |
-| 0.3.0 | WASAPI capture and audio-frame pipeline |
-| 0.4.0 | FFT spectrum and first real visual mode |
-| 0.5.0+ | Remaining modes, settings, recovery and performance tuning |
+| Snapshot | Scope | Status |
+| --- | --- | --- |
+| 0.1.0 | Project baseline and Windhawk compatibility contract | Committed |
+| 0.2.0 | Desktop host-window lifecycle and shell-topology detection | Source committed; target-PC validation pending |
+| 0.3.0 | DirectComposition rendering surface and first visible test pattern | Planned |
+| 0.4.0 | WASAPI capture and audio-frame pipeline | Planned |
+| 0.5.0 | FFT spectrum and first real visual mode | Planned |
+| 0.6.0+ | Remaining modes, settings, recovery and performance tuning | Planned |
+
+## Compatibility notes
+
+Windhawk 1.7.3 uses classic C++ mods loaded into the processes selected by mod metadata. Luks Fountain targets Explorer and does not assume the newer dedicated Tool Mod workflow.
+
+Recent Windows 11 builds use a raised desktop composition topology. The source detects the classic WorkerW and raised-desktop layouts separately. On the raised layout, correct window placement alone is not enough: visible pixels require DirectComposition. That renderer is a separate snapshot.
 
 ## Engineering rules
 
 - No fake spectrum or decorative animation presented as live audio data.
-- Keep audio capture, rendering, and window lifecycle separated.
+- Keep audio capture, analysis, rendering, and window lifecycle separated.
 - Never block Explorer's UI thread with capture or rendering work.
-- Window must be non-activating and click-through.
-- Recreate desktop integration after Explorer restarts.
+- Host window must not activate and must allow desktop interaction.
+- Re-probe the desktop shell after relevant shell/display changes.
 - Every snapshot states what is implemented and what has actually been tested.
 
 ## Build and validation
 
-The initial source is a Windhawk mod entry-point scaffold. It must be compiled in Windhawk 1.7.3 on the target Windows machine before claiming compatibility. GitHub commits do not substitute for a local compile/run test.
+The source is intended to be compiled by the Windhawk editor on the target machine. A GitHub commit alone is not proof that it compiles or runs on the user's Windows installation. Each snapshot will state exactly what has and has not been tested.
 
 ## License
 

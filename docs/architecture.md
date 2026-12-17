@@ -1,72 +1,39 @@
-# Architecture
+# Desktop host architecture — snapshot 0.2.0
 
-## Host process
+## Implemented in source
 
-The 1.7.3-compatible integration is a classic Windhawk C++ mod targeting
-`explorer.exe`. Do not use the newer dedicated Tool Mod APIs or assume that
-Windhawk launches a standalone worker executable.
+- Dedicated Win32 message-loop thread; Explorer's UI thread is not used for window work.
+- Probe for the classic WorkerW desktop layer.
+- Detect the Windows 11 raised-desktop topology using
+  `WS_EX_NOREDIRECTIONBITMAP` on Progman.
+- On classic topology, attach as a child of the WorkerW sibling after the
+  desktop icon host.
+- On raised topology, attach as a child of Progman and position immediately
+  below `SHELLDLL_DefView`.
+- Virtual-screen bounds are mapped into the selected parent client space.
+- The host is non-activating and requests click-through behavior.
+- Handles display/settings changes and the `TaskbarCreated` broadcast by
+  re-probing and re-attaching.
+- Retries desktop-layer discovery during startup and joins the worker thread
+  during mod unload.
 
-The module must keep Explorer's UI thread responsive. Window creation,
-audio capture, analysis, and rendering must have explicit ownership and
-shutdown paths.
+## Important rendering constraint
 
-## Desktop surface
+On current raised-desktop Windows 11 builds, ordinary GDI painting and
+redirection-surface approaches may not be composed for child windows of
+Progman. The next rendering stage must use DirectComposition and a flip-model
+composition surface. This snapshot intentionally creates an empty host and
+does not claim to display pixels or audio visualization.
 
-The intended surface is a transparent, non-activating, click-through window
-placed below the desktop icon view. A WorkerW/Progman-based desktop-host
-approach is a candidate implementation, not yet validated in this repository.
-The implementation must be tested against Windows 11 Explorer behavior,
-multiple monitors, display changes, and Explorer restarts before being
-considered complete.
+## Known limitations / validation still required
 
-Required window properties:
-
-- Does not activate or steal keyboard focus.
-- Does not intercept mouse input intended for desktop icons.
-- Stays behind the icon view and above the wallpaper.
-- Recreates itself after the desktop shell is restarted.
-- Cleans up its window and resources when the mod unloads.
-
-## Audio pipeline
-
-Planned pipeline:
-
-1. WASAPI loopback capture reads the selected render endpoint.
-2. Capture worker writes timestamped PCM frames into a bounded, thread-safe
-   buffer.
-3. Analysis worker computes a windowed FFT and produces normalized bands.
-4. Renderer consumes the latest spectrum without waiting for capture.
-5. If capture is unavailable, the visualizer reports an inactive state rather
-   than inventing audio-reactive values.
-
-Capture and analysis must not block Explorer's UI thread. Buffering must be
-bounded so latency cannot grow without limit.
-
-## Rendering
-
-The initial renderer target is a lightweight Win32/D3D11 surface. Rendering
-must adapt to monitor resolution and DPI, and must cap its frame rate.
-The renderer will consume analyzed spectrum data only; it will not fabricate
-a waveform when no audio samples are available.
-
-## Configuration
-
-Settings will cover source endpoint, sensitivity, band count, visual mode,
-palette, opacity, scale, position, and frame-rate cap. Defaults must be safe,
-and malformed values must be clamped.
-
-## Recovery and validation
-
-The host must detect desktop-window destruction and Explorer restart. Every
-worker needs a stop signal and bounded shutdown. No detached thread may retain
-references to unloaded mod state.
-
-Validation checklist for later snapshots:
-
-- Windhawk 1.7.3 compile.
-- Windows 11 startup and Explorer restart.
-- Desktop icon click-through and focus behavior.
-- Multiple displays and DPI changes.
-- WASAPI device unavailable / changed.
-- No-audio state and high CPU load.
-- Repeated enable/disable without orphaned windows or threads.
+- The desktop host topology uses undocumented Explorer behavior and can vary
+  across Windows servicing builds.
+- The host currently creates one surface spanning the virtual desktop; per-
+  monitor surfaces and mixed-DPI validation are not implemented.
+- Click-through behavior must be checked on the target Windows build.
+- Explorer restart behavior depends on Windhawk unloading/reloading the mod;
+  no independent watchdog is included.
+- The source has not yet been compiled or run on the target PC. Do not treat
+  the code as verified until Windhawk 1.7.3 compiles it and the desktop test
+  passes.
