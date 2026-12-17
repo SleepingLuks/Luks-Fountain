@@ -85,6 +85,7 @@ namespace {
 constexpr wchar_t kClass[] = L"LuksFountainHost070";
 constexpr UINT kSpawnWorker = 0x052C, kAttach = WM_APP + 41;
 constexpr UINT_PTR kRenderTimer = 1, kRecoveryTimer = 2;
+constexpr int kToggleHotkey = 0xF10; // Ctrl+Alt+F10
 constexpr UINT kApplySettings = WM_APP + 42;
 constexpr size_t kAudioHistorySize = 2048;
 constexpr size_t kVisualBars = 56;
@@ -104,6 +105,8 @@ HANDLE g_thread{}, g_ready{};
 HWND g_window{};
 DWORD g_threadId{}, g_taskbarCreated{};
 bool g_attached{}, g_rendererReady{};
+bool g_visualizerVisible{true};
+bool g_hotkeyRegistered{};
 HANDLE g_audioThread{}, g_audioStop{};
 std::atomic<bool> g_audioActive{false};
 std::array<float, kAudioHistorySize> g_audioHistory{};
@@ -801,6 +804,21 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     switch (m) {
+    case WM_HOTKEY:
+        if (w == kToggleHotkey) {
+            g_visualizerVisible = !g_visualizerVisible;
+            if (g_visualizerVisible) {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                SetTimer(h, kRenderTimer, (std::max)(1, 1000 / g_fps.load()), nullptr);
+                RenderAudioHistory();
+                Wh_Log(L"Luks Fountain: shown (Ctrl+Alt+F10)");
+            } else {
+                KillTimer(h, kRenderTimer);
+                ShowWindow(h, SW_HIDE);
+                Wh_Log(L"Luks Fountain: hidden (Ctrl+Alt+F10)");
+            }
+        }
+        return 0;
     case kAttach:
         g_attached = Attach(h);
         if (g_attached) UpdateDragRegion(h);
@@ -894,6 +912,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ERASEBKGND: return 1;
     case WM_CLOSE: DestroyWindow(h); return 0;
     case WM_DESTROY:
+        if (g_hotkeyRegistered) {
+            UnregisterHotKey(h, kToggleHotkey);
+            g_hotkeyRegistered = false;
+        }
         KillTimer(h, kRecoveryTimer);
         StopAudioCapture();
         ShutdownRenderer();
@@ -930,15 +952,22 @@ DWORD WINAPI HostThread(void*) {
         return 1;
     }
     SetLayeredWindowAttributes(g_window, 0, 255, LWA_ALPHA);
+    g_hotkeyRegistered = RegisterHotKey(g_window, kToggleHotkey,
+        MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F10) != FALSE;
+    if (!g_hotkeyRegistered) {
+        Wh_Log(L"Luks Fountain: Ctrl+Alt+F10 could not be registered (hotkey may be in use)");
+    }
 
     for (int i = 0; i < 10 && !g_attached; ++i) {
         g_attached = Attach(g_window);
         if (!g_attached) Sleep(250);
     }
     if (g_attached) {
+        g_visualizerVisible = true;
         UpdateDragRegion(g_window);
         InitializeRenderer(g_window);
         StartAudioCapture();
+        SetTimer(g_window, kRenderTimer, (std::max)(1, 1000 / g_fps.load()), nullptr);
         SetTimer(g_window, kRecoveryTimer, 3000, nullptr);
     }
     SetEvent(g_ready);
