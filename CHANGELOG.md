@@ -1,13 +1,23 @@
 # Changelog
 
+## 0.4.0 — 2026-12-17
+
+- Added WASAPI shared-mode loopback capture from the default playback endpoint.
+- Added a dedicated audio capture thread with event-driven packet processing.
+- Added conversion for common PCM integer and 32-bit float mix formats.
+- Added multi-channel mono downmix and a synchronized rolling sample buffer.
+- Replaced the static test pattern with 56 bars driven by recent captured audio amplitude.
+- Added silent-packet handling and orderly capture-thread shutdown.
+- This is a time-domain amplitude display, not FFT frequency analysis.
+- Compile/runtime validation in Windhawk 1.7.3 on the target PC is pending.
+
 ## 0.3.0 — 2026-12-17
 
-- Added hardware D3D11 device creation. WARP is deliberately not used because composition swap chains do not support software drivers.
+- Added hardware D3D11 device creation.
 - Added DirectComposition target, visual, and flip-sequential composition swap chain.
 - Added Direct2D rendering into the composition surface.
 - Added transparent rendering and a static red bar test pattern (not audio-reactive).
 - Added a 30 FPS render timer, resize handling, and renderer teardown.
-- Reduced the shell-probe message timeout and ensured the worker message queue exists before startup signaling.
 - Compile/runtime validation in Windhawk 1.7.3 on the target PC is pending.
 
 ## 0.2.0 — 2026-12-17

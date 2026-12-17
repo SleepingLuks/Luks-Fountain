@@ -2,16 +2,15 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.3.0
+// @version         0.4.0
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.3.0: DirectComposition + Direct2D test renderer.
-The visible red bars are a static renderer test pattern, NOT audio data.
-WASAPI capture and FFT are not implemented in this snapshot.
+SNAPSHOT 0.4.0: DirectComposition renderer + WASAPI system loopback capture.
+Bars show recent captured audio amplitude history. FFT frequency analysis is not implemented yet.
 */
 // ==/WindhawkModReadme==
 
@@ -20,8 +19,16 @@ WASAPI capture and FFT are not implemented in this snapshot.
 #include <dcomp.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <ksmedia.h>
 #include <wrl/client.h>
 #include <cmath>
+#include <array>
+#include <atomic>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
 
 #ifndef WS_EX_NOREDIRECTIONBITMAP
 #define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
@@ -32,13 +39,16 @@ WASAPI capture and FFT are not implemented in this snapshot.
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "dcomp.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "uuid.lib")
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr wchar_t kClass[] = L"LuksFountainHost030";
+constexpr wchar_t kClass[] = L"LuksFountainHost040";
 constexpr UINT kSpawnWorker = 0x052C, kAttach = WM_APP + 41;
 constexpr UINT_PTR kRenderTimer = 1;
+constexpr size_t kAudioHistorySize = 2048;
+constexpr size_t kVisualBars = 56;
 
 struct Layer { HWND progman{}, worker{}, defView{}; bool raised{}; };
 struct EnumData { HWND worker{}, defView{}; };
@@ -47,6 +57,11 @@ HANDLE g_thread{}, g_ready{};
 HWND g_window{};
 DWORD g_threadId{}, g_taskbarCreated{};
 bool g_attached{}, g_rendererReady{};
+HANDLE g_audioThread{}, g_audioStop{};
+std::atomic<bool> g_audioActive{false};
+std::array<float, kAudioHistorySize> g_audioHistory{};
+size_t g_audioWrite{};
+SRWLOCK g_audioLock = SRWLOCK_INIT;
 
 ComPtr<ID3D11Device> g_d3d;
 ComPtr<ID3D11DeviceContext> g_d3dContext;
@@ -141,6 +156,9 @@ bool CreateTargetBitmap() {
     return true;
 }
 
+void StartAudioCapture();
+void StopAudioCapture();
+
 void ShutdownRenderer() {
     if (g_window) KillTimer(g_window, kRenderTimer);
     ReleaseTargetBitmap();
@@ -233,32 +251,42 @@ fail:
     return false;
 }
 
-void RenderTestPattern() {
+void RenderAudioHistory() {
     if (!g_rendererReady || !g_d2dContext || !g_swapChain) return;
     const D2D1_SIZE_F size = g_d2dContext->GetSize();
     if (size.width < 2.0f || size.height < 2.0f) return;
 
+    std::array<float, kAudioHistorySize> samples{};
+    size_t write{};
+    AcquireSRWLockShared(&g_audioLock);
+    samples = g_audioHistory;
+    write = g_audioWrite;
+    ReleaseSRWLockShared(&g_audioLock);
+
     g_d2dContext->BeginDraw();
     g_d2dContext->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-
-    const float count = 56.0f;
-    const float barWidth = (size.width * 0.56f) / count * 0.58f;
-    const float step = (size.width * 0.56f) / count;
+    const float step = (size.width * 0.56f) / static_cast<float>(kVisualBars);
+    const float barWidth = step * 0.58f;
     const float baseline = size.height * 0.88f;
-    for (int i = 0; i < static_cast<int>(count); ++i) {
-        const float wave = 0.5f + 0.5f * std::sin(i * 0.31f);
-        const float envelope = 0.25f + 0.75f *
-            (0.5f + 0.5f * std::sin(i * 0.105f + 0.7f));
-        const float barHeight = size.height * (0.025f + 0.16f * wave * envelope);
-        const float x = size.width * 0.22f + i * step;
-        g_d2dContext->FillRectangle(
-            D2D1::RectF(x, baseline - barHeight, x + barWidth, baseline),
-            g_barBrush.Get());
+    for (size_t i = 0; i < kVisualBars; ++i) {
+        const size_t begin = i * kAudioHistorySize / kVisualBars;
+        const size_t finish = (i + 1) * kAudioHistorySize / kVisualBars;
+        double energy = 0.0;
+        for (size_t j = begin; j < finish; ++j) {
+            const float value = samples[(write + j) % kAudioHistorySize];
+            energy += static_cast<double>(value) * value;
+        }
+        const float rms = finish > begin
+            ? static_cast<float>(std::sqrt(energy / (finish - begin))) : 0.0f;
+        const float barHeight = size.height * 0.42f *
+            (std::min)(1.0f, std::sqrt(rms) * 2.8f);
+        const float x = size.width * 0.22f + static_cast<float>(i) * step;
+        if (barHeight > 0.75f) {
+            g_d2dContext->FillRectangle(
+                D2D1::RectF(x, baseline - barHeight, x + barWidth, baseline),
+                g_barBrush.Get());
+        }
     }
-    g_d2dContext->DrawLine(D2D1::Point2F(size.width * 0.22f, baseline + 3.0f),
-        D2D1::Point2F(size.width * 0.78f, baseline + 3.0f),
-        g_barBrush.Get(), 1.5f);
-
     HRESULT hr = g_d2dContext->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
         ReleaseTargetBitmap();
@@ -268,18 +296,14 @@ void RenderTestPattern() {
             return;
         }
     } else if (FAILED(hr)) {
-        Wh_Log(L"Luks Fountain: Direct2D drawing failed (0x%08X)",
-            static_cast<unsigned>(hr));
+        Wh_Log(L"Luks Fountain: Direct2D drawing failed (0x%08X)", static_cast<unsigned>(hr));
         ShutdownRenderer();
         return;
     }
-
     hr = g_swapChain->Present(1, 0);
     if (FAILED(hr)) {
-        Wh_Log(L"Luks Fountain: swap-chain present failed (0x%08X)",
-            static_cast<unsigned>(hr));
+        Wh_Log(L"Luks Fountain: swap-chain present failed (0x%08X)", static_cast<unsigned>(hr));
         ShutdownRenderer();
-        return;
     }
 }
 
@@ -300,6 +324,177 @@ void ResizeRenderer() {
     }
 }
 
+bool ConvertAudioSample(const BYTE* data, WORD bits, bool isFloat, float& out) {
+    if (isFloat && bits == 32) {
+        std::memcpy(&out, data, sizeof(float));
+        if (!std::isfinite(out)) out = 0.0f;
+        out = (std::max)(-1.0f, (std::min)(1.0f, out));
+        return true;
+    }
+    if (!isFloat && bits == 8) {
+        out = (static_cast<int>(*data) - 128) / 128.0f;
+        return true;
+    }
+    if (!isFloat && bits == 16) {
+        int16_t value{};
+        std::memcpy(&value, data, sizeof(value));
+        out = value / 32768.0f;
+        return true;
+    }
+    if (!isFloat && bits == 24) {
+        int32_t value = static_cast<int32_t>(data[0]) |
+            (static_cast<int32_t>(data[1]) << 8) |
+            (static_cast<int32_t>(data[2]) << 16);
+        if (value & 0x00800000) value |= static_cast<int32_t>(0xFF000000);
+        out = value / 8388608.0f;
+        return true;
+    }
+    if (!isFloat && bits == 32) {
+        int32_t value{};
+        std::memcpy(&value, data, sizeof(value));
+        out = static_cast<float>(value / 2147483648.0);
+        return true;
+    }
+    return false;
+}
+
+DWORD WINAPI AudioCaptureThread(void*) {
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(co) && co != RPC_E_CHANGED_MODE) {
+        Wh_Log(L"Luks Fountain: audio COM initialization failed (0x%08X)", static_cast<unsigned>(co));
+        return 1;
+    }
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> endpoint;
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioCaptureClient> capture;
+    WAVEFORMATEX* mix = nullptr;
+    WORD captureBits = 0, captureChannels = 0, captureBlockAlign = 0;
+    HANDLE sampleEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HRESULT hr = sampleEvent ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    if (SUCCEEDED(hr)) hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+    if (SUCCEEDED(hr)) hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &endpoint);
+    if (SUCCEEDED(hr)) hr = endpoint->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.GetAddressOf()));
+    if (SUCCEEDED(hr)) hr = client->GetMixFormat(&mix);
+
+    bool isFloat = false;
+    bool isPcm = false;
+    if (SUCCEEDED(hr) && mix) {
+        if (mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
+            isFloat = true;
+        } else if (mix->wFormatTag == WAVE_FORMAT_PCM) {
+            isPcm = true;
+        } else if (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+            mix->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
+            auto* ext = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mix);
+            isFloat = IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+            isPcm = IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_PCM);
+        }
+        captureBits = mix->wBitsPerSample;
+        captureChannels = mix->nChannels;
+        captureBlockAlign = mix->nBlockAlign;
+        if (!isFloat && !isPcm) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+        if (isFloat && captureBits != 32) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+        if (isPcm && captureBits != 8 && captureBits != 16 &&
+            captureBits != 24 && captureBits != 32) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+    }
+    if (SUCCEEDED(hr)) hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        0, 0, mix, nullptr);
+    if (SUCCEEDED(hr)) hr = client->SetEventHandle(sampleEvent);
+    if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
+    if (SUCCEEDED(hr)) hr = client->Start();
+    if (mix) CoTaskMemFree(mix);
+    if (FAILED(hr)) {
+        Wh_Log(L"Luks Fountain: WASAPI loopback initialization failed (0x%08X)", static_cast<unsigned>(hr));
+        if (sampleEvent) CloseHandle(sampleEvent);
+        if (SUCCEEDED(co)) CoUninitialize();
+        return 1;
+    }
+
+    g_audioActive.store(true);
+    Wh_Log(L"Luks Fountain: WASAPI system loopback capture started");
+    HANDLE waits[2] = { g_audioStop, sampleEvent };
+    bool running = true;
+    while (running) {
+        DWORD wait = WaitForMultipleObjects(2, waits, FALSE, 1000);
+        if (wait == WAIT_OBJECT_0) break;
+        if (wait == WAIT_TIMEOUT) continue;
+        if (wait != WAIT_OBJECT_0 + 1) break;
+        UINT32 packetFrames = 0;
+        for (;;) {
+            HRESULT packetHr = capture->GetNextPacketSize(&packetFrames);
+            if (FAILED(packetHr)) { running = false; break; }
+            if (packetFrames == 0) break;
+            BYTE* packet = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            hr = capture->GetBuffer(&packet, &frames, &flags, nullptr, nullptr);
+            if (FAILED(hr)) { running = false; break; }
+            if (captureChannels && captureBlockAlign) {
+                const UINT channels = captureChannels;
+                const UINT bytesPerSample = captureBits / 8;
+                const UINT expectedAlign = channels * bytesPerSample;
+                if (bytesPerSample && captureBlockAlign >= expectedAlign) {
+                    AcquireSRWLockExclusive(&g_audioLock);
+                    for (UINT32 frame = 0; frame < frames; ++frame) {
+                        double mono = 0.0;
+                        if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && packet) {
+                            const BYTE* frameData = packet + frame * captureBlockAlign;
+                            for (UINT ch = 0; ch < channels; ++ch) {
+                                float sample = 0.0f;
+                                if (ConvertAudioSample(frameData + ch * bytesPerSample, captureBits, isFloat, sample))
+                                    mono += sample;
+                            }
+                            mono /= channels;
+                        }
+                        g_audioHistory[g_audioWrite] = static_cast<float>(mono);
+                        g_audioWrite = (g_audioWrite + 1) % kAudioHistorySize;
+                    }
+                    ReleaseSRWLockExclusive(&g_audioLock);
+                }
+            }
+            HRESULT releaseHr = capture->ReleaseBuffer(frames);
+            if (FAILED(releaseHr)) { running = false; break; }
+        }
+    }
+    client->Stop();
+    g_audioActive.store(false);
+    CloseHandle(sampleEvent);
+    if (SUCCEEDED(co)) CoUninitialize();
+    Wh_Log(L"Luks Fountain: WASAPI capture stopped");
+    return 0;
+}
+
+void StartAudioCapture() {
+    if (g_audioThread) return;
+    g_audioStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_audioStop) {
+        Wh_Log(L"Luks Fountain: cannot create audio stop event");
+        return;
+    }
+    g_audioThread = CreateThread(nullptr, 0, AudioCaptureThread, nullptr, 0, nullptr);
+    if (!g_audioThread) {
+        Wh_Log(L"Luks Fountain: cannot start audio capture thread");
+        CloseHandle(g_audioStop);
+        g_audioStop = nullptr;
+    }
+}
+
+void StopAudioCapture() {
+    if (g_audioStop) SetEvent(g_audioStop);
+    if (g_audioThread) {
+        WaitForSingleObject(g_audioThread, INFINITE);
+        CloseHandle(g_audioThread);
+        g_audioThread = nullptr;
+    }
+    if (g_audioStop) {
+        CloseHandle(g_audioStop);
+        g_audioStop = nullptr;
+    }
+    g_audioActive.store(false);
+}
+
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (g_taskbarCreated && m == g_taskbarCreated) {
         PostMessageW(h, kAttach, 0, 0);
@@ -318,13 +513,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_rendererReady) ResizeRenderer();
         return 0;
     case WM_TIMER:
-        if (w == kRenderTimer) RenderTestPattern();
+        if (w == kRenderTimer) RenderAudioHistory();
         return 0;
     case WM_NCHITTEST: return HTTRANSPARENT;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_ERASEBKGND: return 1;
     case WM_CLOSE: DestroyWindow(h); return 0;
     case WM_DESTROY:
+        StopAudioCapture();
         ShutdownRenderer();
         PostQuitMessage(0);
         return 0;
@@ -364,7 +560,10 @@ DWORD WINAPI HostThread(void*) {
         g_attached = Attach(g_window);
         if (!g_attached) Sleep(250);
     }
-    if (g_attached) InitializeRenderer(g_window);
+    if (g_attached) {
+        InitializeRenderer(g_window);
+        StartAudioCapture();
+    }
     SetEvent(g_ready);
 
     if (!g_attached) {
@@ -412,8 +611,9 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.3.0 initialized; renderer=%s",
-        g_rendererReady ? L"ready" : L"unavailable");
+    Wh_Log(L"Luks Fountain 0.4.0 initialized; renderer=%s, audio=%s",
+        g_rendererReady ? L"ready" : L"unavailable",
+        g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
 }
 
@@ -427,5 +627,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.3.0 unloaded");
+    Wh_Log(L"Luks Fountain 0.4.0 unloaded");
 }

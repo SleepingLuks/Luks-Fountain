@@ -1,33 +1,33 @@
-# Desktop host and renderer architecture — snapshot 0.3.0
+# Audio capture and renderer architecture — snapshot 0.4.0
 
 ## Implemented in source
 
-- Dedicated Win32 message-loop thread; Explorer's UI thread is not used for window work.
-- Probe for the classic WorkerW desktop layer and Windows 11 raised-desktop topology.
-- Attach the host below the desktop icon view and cover the virtual-screen bounds.
-- Non-activating host styles and requested click-through behavior.
-- Direct3D 11 hardware device (no WARP fallback; composition swap chains do not support software drivers).
-- DirectComposition target and flip-sequential composition swap chain.
-- Direct2D device context drawing into the swap-chain surface.
-- Transparent clear plus a restrained red static bar test pattern.
-- Timer-driven rendering at approximately 30 frames per second.
-- Resize handling and renderer resource teardown.
-- Display/settings and TaskbarCreated re-attachment triggers.
-- Bounded startup probing and orderly worker-thread shutdown.
+- Dedicated Win32 desktop host and DirectComposition / Direct2D renderer.
+- WASAPI shared-mode loopback capture from the default render endpoint.
+- Event-driven capture on a dedicated worker thread, separate from Explorer's window/render thread.
+- Device mix-format inspection for PCM and IEEE float streams.
+- Sample conversion for 8-, 16-, 24-, and 32-bit PCM plus 32-bit float.
+- Multi-channel to mono downmix.
+- Thread-safe rolling audio sample history.
+- 56 bars calculated from the recent sample history using RMS amplitude.
+- Explicit silent-packet handling and orderly capture shutdown.
 
-## Test pattern is not audio
+## What the bars mean
 
-The bars are deterministic geometry used only to validate that transparent DirectComposition pixels can be rendered through the desktop host. They do not represent system audio. WASAPI loopback capture, app-specific capture, FFT analysis, and audio-reactive modes are not implemented yet.
+The bars now respond to real system playback captured from the default Windows output endpoint. Each bar summarizes a slice of recent audio samples. This is a time-domain amplitude display, not a frequency spectrum. FFT and frequency-separated bass/mid/treble bands are not implemented yet.
 
-## Composition notes
+## Capture behavior
 
-DirectComposition supports composition targets on either top-level or child HWNDs, including layered windows. The renderer binds to the mod-owned child host window, not to the Explorer-owned Progman window. The composition swap chain uses the required flip-sequential model and stretch scaling.
+WASAPI loopback opens the default render endpoint in shared mode with the loopback and event-callback flags. The capture thread drains packets through the IAudioCaptureClient GetBuffer/ReleaseBuffer pair and copies samples into a bounded ring buffer. The packet is released promptly on the same thread that acquired it.
+
+Only the system mix from the default playback endpoint is captured. Selecting a specific application or a non-default output device is not implemented.
 
 ## Known limitations / validation still required
 
 - This source has not yet been compiled in Windhawk 1.7.3 or run on the target PC.
+- The audio endpoint's mix format must be one of the explicitly supported PCM / float formats; unsupported formats are logged.
+- Changing or removing the default audio endpoint after capture starts can stop capture; automatic endpoint reconnection is not implemented.
 - The raised-desktop / WorkerW arrangement relies on undocumented Explorer behavior.
-- The exact z-order and click-through behavior must be verified on the target Windows build.
+- Exact z-order and click-through behavior must be verified on the target Windows build.
 - One swap chain spans the virtual desktop; mixed-DPI and multi-monitor layouts need testing.
-- The static pattern is intentionally temporary and should be replaced by the audio pipeline after renderer validation.
-- If DirectComposition or hardware D3D11 initialization fails, the host remains loaded but logs the HRESULT and does not display the test pattern.
+- FFT, frequency bands, app-specific capture, settings UI, and the other visual modes remain future work.
