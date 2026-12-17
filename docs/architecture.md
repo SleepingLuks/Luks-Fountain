@@ -1,4 +1,4 @@
-# Audio capture and renderer architecture — snapshot 0.4.0
+# Audio capture and renderer architecture — snapshot 0.5.0
 
 ## Implemented in source
 
@@ -9,12 +9,14 @@
 - Sample conversion for 8-, 16-, 24-, and 32-bit PCM plus 32-bit float.
 - Multi-channel to mono downmix.
 - Thread-safe rolling audio sample history.
-- 56 bars calculated from the recent sample history using RMS amplitude.
+- 2048-point radix-2 Cooley-Tukey FFT with a Hann window.
+- 56 logarithmically spaced frequency bands from 35 Hz to 16 kHz, limited by the endpoint Nyquist frequency.
+- Magnitude normalization, a -60 dB display floor, and attack/release smoothing.
 - Explicit silent-packet handling and orderly capture shutdown.
 
 ## What the bars mean
 
-The bars now respond to real system playback captured from the default Windows output endpoint. Each bar summarizes a slice of recent audio samples. This is a time-domain amplitude display, not a frequency spectrum. FFT and frequency-separated bass/mid/treble bands are not implemented yet.
+The bars respond to real system playback captured from the default Windows output endpoint. The newest 2048 mono samples are zero-padded during startup, multiplied by a Hann window, and transformed with an in-place radix-2 FFT. Positive-frequency bins are grouped into 56 logarithmic bands. Each band's peak magnitude is converted to a dB level with a -60 dB floor, then smoothed with faster attack and slower release.
 
 ## Capture behavior
 
@@ -30,4 +32,6 @@ Only the system mix from the default playback endpoint is captured. Selecting a 
 - The raised-desktop / WorkerW arrangement relies on undocumented Explorer behavior.
 - Exact z-order and click-through behavior must be verified on the target Windows build.
 - One swap chain spans the virtual desktop; mixed-DPI and multi-monitor layouts need testing.
-- FFT, frequency bands, app-specific capture, settings UI, and the other visual modes remain future work.
+- The 2048-sample window limits low-frequency resolution and introduces the usual FFT time/frequency trade-off.
+- Band aggregation currently uses the peak FFT-bin magnitude, not perceptual loudness weighting.
+- App-specific capture, settings UI, and the other visual modes remain future work.

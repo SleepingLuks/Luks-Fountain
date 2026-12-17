@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-17
+
+- Added a 2048-point in-place radix-2 Cooley-Tukey FFT.
+- Added a Hann window and sample-rate-aware frequency-bin mapping.
+- Replaced time-domain RMS bars with 56 logarithmically spaced frequency bands (35 Hz to 16 kHz, limited by Nyquist).
+- Added magnitude normalization, a -60 dB display floor, and attack/release smoothing.
+- Tracks the number of valid samples so the FFT window is correctly zero-padded during startup.
+- Compile/runtime validation in Windhawk 1.7.3 on the target PC is pending.
+
 ## 0.4.0 — 2026-12-17
 
 - Added WASAPI shared-mode loopback capture from the default playback endpoint.

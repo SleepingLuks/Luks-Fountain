@@ -2,15 +2,14 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.4.0
+// @version         0.5.0
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.4.0: DirectComposition renderer + WASAPI system loopback capture.
-Bars show recent captured audio amplitude history. FFT frequency analysis is not implemented yet.
+SNAPSHOT 0.5.0: DirectComposition renderer + WASAPI loopback + 2048-point FFT spectrum.
 */
 // ==/WindhawkModReadme==
 
@@ -29,6 +28,7 @@ Bars show recent captured audio amplitude history. FFT frequency analysis is not
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <complex>
 
 #ifndef WS_EX_NOREDIRECTIONBITMAP
 #define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
@@ -44,7 +44,7 @@ Bars show recent captured audio amplitude history. FFT frequency analysis is not
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr wchar_t kClass[] = L"LuksFountainHost040";
+constexpr wchar_t kClass[] = L"LuksFountainHost050";
 constexpr UINT kSpawnWorker = 0x052C, kAttach = WM_APP + 41;
 constexpr UINT_PTR kRenderTimer = 1;
 constexpr size_t kAudioHistorySize = 2048;
@@ -61,6 +61,8 @@ HANDLE g_audioThread{}, g_audioStop{};
 std::atomic<bool> g_audioActive{false};
 std::array<float, kAudioHistorySize> g_audioHistory{};
 size_t g_audioWrite{};
+size_t g_audioSamplesWritten{};
+UINT g_audioSampleRate{48000};
 SRWLOCK g_audioLock = SRWLOCK_INIT;
 
 ComPtr<ID3D11Device> g_d3d;
@@ -251,17 +253,102 @@ fail:
     return false;
 }
 
+void CalculateSpectrum(const std::array<float, kAudioHistorySize>& samples,
+    UINT sampleRate, std::array<float, kVisualBars>& levels) {
+    constexpr size_t n = kAudioHistorySize;
+    constexpr float pi = 3.14159265358979323846f;
+    std::array<std::complex<float>, n> fft{};
+    float windowSum = 0.0f;
+
+    for (size_t i = 0; i < n; ++i) {
+        const float window = 0.5f - 0.5f * std::cos(
+            2.0f * pi * static_cast<float>(i) / static_cast<float>(n - 1));
+        fft[i] = std::complex<float>(samples[i] * window, 0.0f);
+        windowSum += window;
+    }
+
+    // In-place radix-2 Cooley-Tukey FFT.
+    for (size_t i = 1, j = 0; i < n; ++i) {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) (std::swap)(fft[i], fft[j]);
+    }
+    for (size_t length = 2; length <= n; length <<= 1) {
+        const float angle = -2.0f * pi / static_cast<float>(length);
+        const std::complex<float> root(std::cos(angle), std::sin(angle));
+        for (size_t base = 0; base < n; base += length) {
+            std::complex<float> factor(1.0f, 0.0f);
+            for (size_t j = 0; j < length / 2; ++j) {
+                const auto even = fft[base + j];
+                const auto odd = fft[base + j + length / 2] * factor;
+                fft[base + j] = even + odd;
+                fft[base + j + length / 2] = even - odd;
+                factor *= root;
+            }
+        }
+    }
+
+    const float nyquist = static_cast<float>(sampleRate) * 0.5f;
+    const float minFrequency = 35.0f;
+    const float maxFrequency = (std::min)(16000.0f, nyquist);
+    levels.fill(0.0f);
+    if (maxFrequency <= minFrequency || windowSum <= 0.0f) return;
+
+    constexpr float floorDb = -60.0f;
+    for (size_t band = 0; band < kVisualBars; ++band) {
+        const float t0 = static_cast<float>(band) / static_cast<float>(kVisualBars);
+        const float t1 = static_cast<float>(band + 1) / static_cast<float>(kVisualBars);
+        const float lowHz = minFrequency * std::pow(maxFrequency / minFrequency, t0);
+        const float highHz = minFrequency * std::pow(maxFrequency / minFrequency, t1);
+        size_t firstBin = static_cast<size_t>(std::floor(lowHz * n / sampleRate));
+        size_t lastBin = static_cast<size_t>(std::ceil(highHz * n / sampleRate));
+        firstBin = (std::max)(static_cast<size_t>(1), (std::min)(firstBin, n / 2));
+        lastBin = (std::max)(firstBin + 1, (std::min)(lastBin, n / 2 + 1));
+        float peak = 0.0f;
+        for (size_t bin = firstBin; bin < lastBin; ++bin) {
+            const float magnitude = 2.0f * std::abs(fft[bin]) / windowSum;
+            peak = (std::max)(peak, magnitude);
+        }
+        const float db = 20.0f * std::log10((std::max)(peak, 1.0e-6f));
+        levels[band] = (std::max)(0.0f, (std::min)(1.0f,
+            (db - floorDb) / -floorDb));
+    }
+}
+
 void RenderAudioHistory() {
     if (!g_rendererReady || !g_d2dContext || !g_swapChain) return;
     const D2D1_SIZE_F size = g_d2dContext->GetSize();
     if (size.width < 2.0f || size.height < 2.0f) return;
 
-    std::array<float, kAudioHistorySize> samples{};
-    size_t write{};
+    std::array<float, kAudioHistorySize> history{};
+    std::array<float, kAudioHistorySize> fftSamples{};
+    std::array<float, kVisualBars> levels{};
+    size_t write{}, samplesWritten{};
+    UINT sampleRate{};
     AcquireSRWLockShared(&g_audioLock);
-    samples = g_audioHistory;
+    history = g_audioHistory;
     write = g_audioWrite;
+    samplesWritten = g_audioSamplesWritten;
+    sampleRate = g_audioSampleRate;
     ReleaseSRWLockShared(&g_audioLock);
+
+    // Keep the newest samples at the end of the FFT window; zero-pad startup.
+    const size_t valid = (std::min)(samplesWritten, kAudioHistorySize);
+    const size_t destination = kAudioHistorySize - valid;
+    for (size_t i = 0; i < valid; ++i) {
+        const size_t source = samplesWritten >= kAudioHistorySize
+            ? (write + i) % kAudioHistorySize : i;
+        fftSamples[destination + i] = history[source];
+    }
+    CalculateSpectrum(fftSamples, sampleRate, levels);
+
+    // Renderer-thread-only attack/release smoothing avoids flicker without inventing input.
+    static std::array<float, kVisualBars> smoothed{};
+    for (size_t i = 0; i < kVisualBars; ++i) {
+        const float rate = levels[i] > smoothed[i] ? 0.62f : 0.20f;
+        smoothed[i] += (levels[i] - smoothed[i]) * rate;
+    }
 
     g_d2dContext->BeginDraw();
     g_d2dContext->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
@@ -269,17 +356,7 @@ void RenderAudioHistory() {
     const float barWidth = step * 0.58f;
     const float baseline = size.height * 0.88f;
     for (size_t i = 0; i < kVisualBars; ++i) {
-        const size_t begin = i * kAudioHistorySize / kVisualBars;
-        const size_t finish = (i + 1) * kAudioHistorySize / kVisualBars;
-        double energy = 0.0;
-        for (size_t j = begin; j < finish; ++j) {
-            const float value = samples[(write + j) % kAudioHistorySize];
-            energy += static_cast<double>(value) * value;
-        }
-        const float rms = finish > begin
-            ? static_cast<float>(std::sqrt(energy / (finish - begin))) : 0.0f;
-        const float barHeight = size.height * 0.42f *
-            (std::min)(1.0f, std::sqrt(rms) * 2.8f);
+        const float barHeight = size.height * 0.42f * smoothed[i];
         const float x = size.width * 0.22f + static_cast<float>(i) * step;
         if (barHeight > 0.75f) {
             g_d2dContext->FillRectangle(
@@ -393,6 +470,12 @@ DWORD WINAPI AudioCaptureThread(void*) {
         captureBits = mix->wBitsPerSample;
         captureChannels = mix->nChannels;
         captureBlockAlign = mix->nBlockAlign;
+        AcquireSRWLockExclusive(&g_audioLock);
+        g_audioSampleRate = mix->nSamplesPerSec ? mix->nSamplesPerSec : 48000;
+        g_audioSamplesWritten = 0;
+        g_audioHistory.fill(0.0f);
+        g_audioWrite = 0;
+        ReleaseSRWLockExclusive(&g_audioLock);
         if (!isFloat && !isPcm) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
         if (isFloat && captureBits != 32) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
         if (isPcm && captureBits != 8 && captureBits != 16 &&
@@ -454,6 +537,7 @@ DWORD WINAPI AudioCaptureThread(void*) {
                         }
                         g_audioHistory[g_audioWrite] = static_cast<float>(mono);
                         g_audioWrite = (g_audioWrite + 1) % kAudioHistorySize;
+                        if (g_audioSamplesWritten < kAudioHistorySize) ++g_audioSamplesWritten;
                     }
                     ReleaseSRWLockExclusive(&g_audioLock);
                 }
@@ -619,7 +703,7 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.4.0 initialized; renderer=%s, audio=%s",
+    Wh_Log(L"Luks Fountain 0.5.0 initialized; renderer=%s, audio=%s",
         g_rendererReady ? L"ready" : L"unavailable",
         g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
@@ -635,5 +719,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.4.0 unloaded");
+    Wh_Log(L"Luks Fountain 0.5.0 unloaded");
 }
