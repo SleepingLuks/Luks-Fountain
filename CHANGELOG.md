@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.4
+- Define `NOMINMAX` before Windows SDK headers and include C++ standard headers first.
+- Avoid Windows `min`/`max` macro collisions and stabilize libc++ header parsing in Windhawk's Clang toolchain.
+
+
 ## 0.7.3
 - Use explicit `std::min<float>` for visualizer width calculations.
 - Convert proposed drag coordinates to `int` before clamping with explicit `std::min<int>` / `std::max<int>`.

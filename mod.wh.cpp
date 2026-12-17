@@ -2,14 +2,14 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.3
+// @version         0.7.4
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.7.3: Explicit integer conversions for Win32 drag coordinates.
+SNAPSHOT 0.7.4: Standard-library include order and NOMINMAX compatibility fix.
 */
 // ==/WindhawkModReadme==
 
@@ -50,6 +50,21 @@ SNAPSHOT 0.7.3: Explicit integer conversions for Win32 drag coordinates.
 */
 // ==/WindhawkModSettings==
 
+// Keep Windows min/max macros out of the C++ standard library.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+// Include the C++ standard library before Windows SDK headers to avoid
+// Windows macro/header-order collisions in Windhawk's Clang toolchain.
+#include <cmath>
+#include <array>
+#include <atomic>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <complex>
+
 #include <windows.h>
 #include <windowsx.h>
 #include <d2d1_1.h>
@@ -60,13 +75,6 @@ SNAPSHOT 0.7.3: Explicit integer conversions for Win32 drag coordinates.
 #include <audioclient.h>
 #include <ksmedia.h>
 #include <wrl/client.h>
-#include <cmath>
-#include <array>
-#include <atomic>
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
-#include <complex>
 
 #ifndef WS_EX_NOREDIRECTIONBITMAP
 #define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
@@ -1027,7 +1035,7 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.7.3 initialized; renderer=%s, audio=%s",
+    Wh_Log(L"Luks Fountain 0.7.4 initialized; renderer=%s, audio=%s",
         g_rendererReady ? L"ready" : L"unavailable",
         g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
@@ -1047,5 +1055,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.7.3 unloaded");
+    Wh_Log(L"Luks Fountain 0.7.4 unloaded");
 }
