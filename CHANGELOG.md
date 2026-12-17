@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 — 2026-12-17
+
+- Added direct drag positioning by grabbing the visible visualizer area; desktop icons and other uncovered desktop areas remain click-through.
+- Added automatic snapping to the left or right desktop edge when released within 48 pixels.
+- Persisted horizontal and vertical placement through Windhawk local storage.
+- Added a visualizer scale setting (25-150%).
+- Added periodic recovery for failed WASAPI capture sessions and renderer initialization.
+- Added automatic retry after Explorer desktop topology changes and renderer/device failures.
+- Compile/runtime validation in Windhawk 1.7.3 on the target PC is pending.
+
+
 ## 0.6.0 — 2026-12-17
 
 - Added selectable Bars, Wave, Circular and Fountain render modes.
