@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3
+- Use explicit `std::min<float>` for visualizer width calculations.
+- Convert proposed drag coordinates to `int` before clamping with explicit `std::min<int>` / `std::max<int>`.
+- Keep drag positioning, edge snapping, and saved placement unchanged.
+
 ## 0.7.2
 - Explicitly cast Win32 mouse-coordinate values to `int` before `std::min`/`std::max` calculations.
 - Convert client dimensions once and reuse them for drag math.

@@ -2,14 +2,14 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.2
+// @version         0.7.3
 // @author          SleepingLuks
 // @include         explorer.exe
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.7.2: Explicit integer conversions for Win32 drag coordinates.
+SNAPSHOT 0.7.3: Explicit integer conversions for Win32 drag coordinates.
 */
 // ==/WindhawkModReadme==
 
@@ -881,13 +881,17 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             const float scale = g_scale.load() / 100.0f;
             const int clientWidth = static_cast<int>(rc.right);
             const int clientHeight = static_cast<int>(rc.bottom);
-            const int visualWidth = static_cast<int>((std::min)(clientWidth * 0.70f * scale, clientWidth * 0.90f));
-            const int availableX = (std::max)(1, static_cast<int>(rc.right) - visualWidth);
-            const int x = (std::max)(0, (std::min)(100,
-                g_dragStartX + (static_cast<int>(GET_X_LPARAM(l)) - static_cast<int>(g_dragStart.x)) * 100 / availableX));
-            const int y = (std::max)(10, (std::min)(98,
+            const int visualWidth = static_cast<int>((std::min<float>)(
+                static_cast<float>(clientWidth) * 0.70f * scale,
+                static_cast<float>(clientWidth) * 0.90f));
+            const int availableX = (std::max<int>)(1, clientWidth - visualWidth);
+            const int proposedX = static_cast<int>(
+                g_dragStartX + (static_cast<int>(GET_X_LPARAM(l)) - static_cast<int>(g_dragStart.x)) * 100 / availableX);
+            const int proposedY = static_cast<int>(
                 g_dragStartY + (static_cast<int>(GET_Y_LPARAM(l)) - static_cast<int>(g_dragStart.y)) * 100 /
-                    (std::max)(1, clientHeight)));
+                    (std::max<int>)(1, clientHeight));
+            const int x = (std::max<int>)(0, (std::min<int>)(100, proposedX));
+            const int y = (std::max<int>)(10, (std::min<int>)(98, proposedY));
             g_positionX.store(x);
             g_positionY.store(y);
         }
@@ -1023,7 +1027,7 @@ BOOL Wh_ModInit() {
         g_thread = nullptr;
         return FALSE;
     }
-    Wh_Log(L"Luks Fountain 0.7.2 initialized; renderer=%s, audio=%s",
+    Wh_Log(L"Luks Fountain 0.7.3 initialized; renderer=%s, audio=%s",
         g_rendererReady ? L"ready" : L"unavailable",
         g_audioActive.load() ? L"capturing" : L"unavailable");
     return TRUE;
@@ -1043,5 +1047,5 @@ void Wh_ModUninit() {
     }
     g_window = nullptr;
     g_threadId = 0;
-    Wh_Log(L"Luks Fountain 0.7.2 unloaded");
+    Wh_Log(L"Luks Fountain 0.7.3 unloaded");
 }
