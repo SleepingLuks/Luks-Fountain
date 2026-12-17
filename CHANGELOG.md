@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.7
+- Declare `@architecture amd64` because the mod targets 64-bit Windows Explorer only.
+- Avoid an unnecessary 32-bit build/link pass, which produced x86 stdcall symbols (`_CoInitializeEx@8`, `_D3D11CreateDevice@40`) despite the editor's x64 target flags.
+- Retain the explicit Windows import-library options from 0.7.6.
+- Source committed; Windhawk compile/runtime validation pending.
+
+
 ## 0.7.6
 - Add Windhawk `@compilerOptions` linker flags for COM (`ole32`), GDI (`gdi32`), D3D11, DirectComposition, Direct2D, DXGI, UUID definitions, and KS media format GUIDs (`ksuser`).
 - Keep the existing renderer, WASAPI capture, visual modes, drag positioning, edge snapping, hotkey, and recovery logic unchanged.

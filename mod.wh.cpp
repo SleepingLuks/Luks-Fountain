@@ -2,9 +2,10 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.6
+// @version         0.7.7
 // @author          SleepingLuks
 // @include         explorer.exe
+// @architecture   amd64
 // @compilerOptions -lole32 -lgdi32 -ld3d11 -ldcomp -ld2d1 -ldxgi -luuid -lksuser
 // ==/WindhawkMod==
 
