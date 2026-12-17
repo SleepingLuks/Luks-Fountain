@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.6
+- Add Windhawk `@compilerOptions` linker flags for COM (`ole32`), GDI (`gdi32`), D3D11, DirectComposition, Direct2D, DXGI, UUID definitions, and KS media format GUIDs (`ksuser`).
+- Keep the existing renderer, WASAPI capture, visual modes, drag positioning, edge snapping, hotkey, and recovery logic unchanged.
+- Source committed; Windhawk 1.7.3 compile/runtime validation pending.
+
+
 ## 0.7.5
 - Replace `std::array`, `std::complex`, and `std::min/max` with local equivalents and fixed buffers.
 - Remove the libc++ headers implicated in Windhawk's recursive preamble failure.

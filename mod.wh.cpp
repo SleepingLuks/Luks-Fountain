@@ -2,14 +2,15 @@
 // @id              luks-fountain
 // @name            Luks Fountain
 // @description     Desktop audio visualizer behind desktop icons
-// @version         0.7.5
+// @version         0.7.6
 // @author          SleepingLuks
 // @include         explorer.exe
+// @compilerOptions -lole32 -lgdi32 -ld3d11 -ldcomp -ld2d1 -ldxgi -luuid -lksuser
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-SNAPSHOT 0.7.5: Remove libc++ array/algorithm/complex header dependency.
+SNAPSHOT 0.7.6: Explicitly link Windows graphics, COM, GDI, and audio-format libraries.
 */
 // ==/WindhawkModReadme==
 
